@@ -49,3 +49,19 @@ test('rejects empty/oversized payloads and overlapping patch sites', () => {
         /Overlapping/);
     assert.throws(() => validateInput(input, { ...spec, start: 81 }), /bounds/);
 });
+
+test('bounded image growth zero-fills only the declared extension', () => {
+    const { input, spec } = fixture();
+    const expanded = { ...spec, limit: 160, outputBytes: 160 };
+    const payload = Buffer.alloc(60, 7);
+    const result = applyPayload(input, payload, expanded);
+    assert.equal(result.length, 160);
+    assert(result.subarray(80, 140).equals(payload));
+    assert(result.subarray(140).every(byte => byte === 0));
+    assert(input.subarray(80).every(byte => byte === 0));
+    assert.throws(() => applyPayload(input, Buffer.alloc(81), expanded), /exceeds/);
+    assert.throws(() => validateInput(input, { ...expanded, outputBytes: 159 }), /bounds/);
+    const stateful = { ...expanded, stateBytes: 4 };
+    assert.throws(() => applyPayload(input, Buffer.alloc(8, 1), stateful), /state must start/);
+    assert.doesNotThrow(() => applyPayload(input, Buffer.from([1, 2, 0, 0, 0, 0]), stateful));
+});
