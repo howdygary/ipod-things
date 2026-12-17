@@ -3,7 +3,8 @@
 **Proof of concept, not iPod Video support or an installer. Do not flash the
 output.** Both markers have run in an emulator with a synthesized boot ROM; no
 physical-device behavior has been validated. The supported RevisionOS Classic
-installer is unchanged.
+installer is unchanged. To continue on a machine the iPod can connect to, start
+with [HANDOFF.md](HANDOFF.md).
 
 - **M1a** (default): Settings > About shows `1.3 RevisionOS` instead of `1.3`.
 - **M1b** (`--variant file`): About shows the text of `/Revision/hello.txt` on
@@ -54,7 +55,8 @@ substitutes text only when the result is exactly `1.3`.
   element ID `0x63f8`. The provider at `0x1e804c` compares the property ID with
   the `0x63f8` literal at `0x1e85c0`; its `beq` at `0x1e82ac` is the **only**
   branch to `0x1e8a90`, and nothing branches to `0x1e8a94` directly.
-- `0x9ee70` has **exactly one caller** in the whole image: `0x1e8a94`.
+- `0x9ee70` has exactly one caller: the ARM `bl` at `0x1e8a94`. No Thumb call,
+  and no stored pointer at its low or `0x10000000` alias, targets it.
 - The formatter writes a length-prefixed UTF-16 string, at most 255 units,
   into the provider's buffer at `sp+20`. The provider reserves a 532-byte frame
   (`sub sp, sp, #0x214` at `0x1e8058`), so that buffer has 512 bytes. The
@@ -162,8 +164,9 @@ at `561457307a90622fa24224b55b8325ec5450382c` (GPL-3.0), a third-party tool
 that is not included here. Only its dependency-free crates `arm7tdmi` and
 `ipod-machine` are needed; build them in a standalone Cargo workspace. At that
 commit, `tools/ipod-machine/src/hw/usbbus.rs` uses Unix-domain sockets and does
-not compile on Windows; a local shim making `Link::listen` return `Unsupported`
-on non-Unix (only the optional `--usb-socket=` feature) is sufficient.
+not compile on Windows. [`emulator-windows.patch`](emulator-windows.patch),
+applied with `git apply` in the emulator clone, makes `Link::listen` return
+`Unsupported` on non-Unix; it only affects the optional `--usb-socket=` feature.
 
 ```powershell
 ipod-boot make-nor --model A002 --serial DEMODEMO001 --guid 000A270000000001 C:\Private\lab\synthetic-nor.bin
@@ -188,7 +191,9 @@ wheel script, in simulated time, picks English, moves four rows with one
 It requires the drive's OSOS to match the package-13 baseline and its checksums
 to reproduce. M1a is replaced in place; for M1b it moves `rsrc` and `aupd` by
 `0x600` and grows partition 0 by three sectors, only into verified-empty space
-before the data partition. It then reads every image back.
+before the data partition. It then reads every image back. `--inspect FILE`
+reports a drive image's or disk dump's layout, OSOS identity, and spare room
+without writing.
 
 | Drive | About > Version | ATA commands |
 |---|---|---|
@@ -207,6 +212,10 @@ neither a flash adapter nor this iPod's board. A successful emulator run is not
 evidence that a device write is safe.
 
 ## Gate before any separately approved device test
+
+[HANDOFF.md](HANDOFF.md) turns this section into a step-by-step plan. On the
+emulator's stock layout, M1a changes exactly three disk sectors; M1b changes
+10,615, including the partition table.
 
 First obtain and verify two matching backups of the actual firmware partition
 and a separate data backup; establish the board, adapter, sector size, partition

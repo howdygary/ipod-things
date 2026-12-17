@@ -12,7 +12,13 @@ const SECTOR = 512;
 const DIRECTORY = 0x4200;
 const HEADERS = [0x200, 0x800, 0, 0x400, 0x1000];
 const CHUNK = 1 << 20;
+const KNOWN_OSOS = new Map([
+    [recipe.sha256, 'Apple iPod_13.1.3 (package 13): the baseline these recipes accept'],
+    ['784ae3d5540fd2f89e8c947b93629e97f62a06dc311d9745aab143e4db6bb251',
+        'Apple iPod_25.1.3 (package 25): package 13 plus 1,536 zero bytes; not accepted'],
+]);
 const align = value => Math.ceil(value / SECTOR) * SECTOR;
+const hex = value => `0x${value.toString(16)}`;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const additive = bytes => bytes.reduce((total, byte) => (total + byte) >>> 0, 0);
 
@@ -92,6 +98,42 @@ export function readLayout(disk) {
     return { mbr, firmware, nextStart, base, directory, images, header };
 }
 
+/** Read-only summary of a drive image or a dump that starts at LBA 0. */
+export function inspectLayout(disk) {
+    const mbr = disk.read(0, SECTOR);
+    const report = {
+        mbrSignature: mbr.readUInt16LE(510) === 0xaa55,
+        partitions: [0, 1, 2, 3].map(index => {
+            const at = 446 + index * 16;
+            return { type: hex(mbr[at + 4]), start: mbr.readUInt32LE(at + 8), sectors: mbr.readUInt32LE(at + 12) };
+        }).filter(part => part.sectors > 0),
+    };
+    let layout;
+    try {
+        layout = readLayout(disk);
+    } catch (error) {
+        return { ...report, layoutUnderstood: false, problem: error.message };
+    }
+    const { firmware, nextStart, base, images, header } = layout;
+    const osos = disk.read(base + images[0].devOffset + header, images[0].length);
+    const last = images.at(-1);
+    return {
+        ...report,
+        layoutUnderstood: true,
+        header,
+        images: images.map(({ tag, devOffset, length, entry }) =>
+            ({ tag, devOffset: hex(devOffset), length: hex(length), entryOffset: hex(entry) })),
+        osos: {
+            bytes: osos.length,
+            sha256: sha256(osos),
+            identity: KNOWN_OSOS.get(sha256(osos)) ?? 'Unknown: not a baseline these recipes accept',
+        },
+        // M1b needs 1,536 bytes here, or a grown partition 0 using the empty sectors below.
+        slackBytesInFirmwarePartition: firmware.sectors * SECTOR - (last.devOffset + header + last.length),
+        sectorsBeforeNextPartition: nextStart - firmware.start - firmware.sectors,
+    };
+}
+
 export function replaceOsos(disk, patched, { expectedSha256 = recipe.sha256 } = {}) {
     assert(patched.length > 0 && patched.length <= 0x800000, 'Unexpected OSOS size');
     const layout = readLayout(disk);
@@ -168,8 +210,26 @@ function main() {
         options: {
             disk: { type: 'string' }, osos: { type: 'string' }, output: { type: 'string' },
             'expected-osos-sha256': { type: 'string', default: recipe.sha256 },
+            inspect: { type: 'string' },
         },
     });
+    if (values.inspect) {
+        const file = regularFile(values.inspect);
+        assert(fs.statSync(file).isFile(), 'Inspect a regular file such as a dump, not a device');
+        const fd = fs.openSync(file, 'r');
+        try {
+            const { size, read } = fileDisk(fd);
+            console.log(JSON.stringify({
+                status: 'Read-only inspection; assumes 512-byte sectors', file,
+                ...inspectLayout({ size, read }),
+            }, null, 2));
+        } finally {
+            fs.closeSync(fd);
+        }
+        return;
+    }
+    assert(values.disk && values.osos && values.output,
+        'usage: --disk DRIVE.img --osos PATCHED.bin --output NEW.img, or --inspect FILE');
     const input = regularFile(values.disk);
     const osos = regularFile(values.osos);
     const output = regularFile(values.output);

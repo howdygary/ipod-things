@@ -37,6 +37,10 @@ Upstream projects and attribution:
   cached-loading pattern, firmware mapping, and guarded recipe reference for
   the isolated experimental Video markers. GPL-2.0-or-later; adaptation
   GPL-3.0-only.
+- ipod-emulator (https://github.com/siggifly/ipod-emulator), commit
+  561457307a90622fa24224b55b8325ec5450382c: used, not included, to test the
+  experimental Video markers. emulator-windows.patch is a small Windows build
+  fix to its source. GPL-3.0.
 - Cupertino Icons / Framework7 Icons (https://github.com/flutter/packages) by
   Vladimir Kharlampidi: Settings and Appearance menu glyphs. MIT License
   (see LICENSE.cupertino-icons).

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { memoryDisk, readLayout, replaceOsos } from './virtual-disk.mjs';
+import { inspectLayout, memoryDisk, readLayout, replaceOsos } from './virtual-disk.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const sum = bytes => bytes.reduce((total, byte) => (total + byte) >>> 0, 0);
@@ -59,6 +59,24 @@ test('grows OSOS by moving later images into empty space before data', () => {
     assert(disk.subarray(BASE + 0x4c00, BASE + 0x5400)
         .equals(before.subarray(BASE + 0x4a00, BASE + 0x5200)));
     assert(disk.subarray(48 * 512).equals(before.subarray(48 * 512)));
+});
+
+test('inspection reports identity and room, and explains refusals', () => {
+    const { disk, osos } = fixture();
+    const { size, read } = memoryDisk(disk);
+    const report = inspectLayout({ size, read });
+    assert.equal(report.layoutUnderstood, true);
+    assert.deepEqual(report.partitions.map(part => part.type), ['0x0', '0xb']);
+    assert.deepEqual(report.images.map(image => image.tag), ['osos', 'rsrc', 'aupd']);
+    assert.equal(report.osos.sha256, hash(osos));
+    assert.match(report.osos.identity, /^Unknown/);
+    assert.equal(report.slackBytesInFirmwarePartition, 0);
+    assert.equal(report.sectorsBeforeNextPartition, 6);
+    disk.writeUInt32LE(0x200, BASE + 0x4200 + 24);
+    const appended = inspectLayout(memoryDisk(disk));
+    assert.equal(appended.layoutUnderstood, false);
+    assert.match(appended.problem, /appended entry/);
+    assert.equal(appended.partitions.length, 2);
 });
 
 test('refuses unexpected baselines and unsafe layouts without writing', () => {
