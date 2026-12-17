@@ -76,11 +76,13 @@ winget install --id Rustlang.Rustup -e
 winget install --id MartinStorsjo.LLVM-MinGW.UCRT -e --version 23.1.4-20261020
 ```
 
-Open a new terminal afterwards. Rust's default Windows toolchain links with the
-Visual Studio C++ build tools; install them if `cargo` reports a missing
-`link.exe`. The hashes above come from that exact LLVM build (clang 23.1.4).
-Another version may emit different but valid bytes. In that case, review
-`disassembly.txt` against the README and rerun the emulator before trusting it.
+Open a new terminal afterwards so `node`, `clang` and `cargo` are on PATH (if
+`cargo` is still missing, add `$HOME\.cargo\bin`). Rust's default Windows
+toolchain links with the Visual Studio C++ build tools; install them if `cargo`
+reports a missing `link.exe`. The hashes above come from that exact LLVM build
+(clang 23.1.4). Another version may emit different but valid bytes. In that
+case, review `disassembly.txt` against the README and rerun the emulator before
+trusting it.
 
 macOS and Linux (not tested): Git, Node.js 20 or later, Rust via rustup, and
 `clang`, `ld.lld`, `llvm-objcopy`, `llvm-objdump` and `llvm-readelf` on PATH
@@ -100,10 +102,10 @@ $d = "$work\ipod-things\source\firmware\experiments\ipod-video-marker"
 
 $ProgressPreference = 'SilentlyContinue'
 Invoke-WebRequest https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2965.20080313.R45jT/iPod_13.1.3.ipsw -OutFile iPod_13.1.3.ipsw
-(Get-FileHash iPod_13.1.3.ipsw).Hash   # 66AAD071F960061DCFBDFE69773A698A59B9635C18BA9CB4478F57FD69306CB7
+if ((Get-FileHash iPod_13.1.3.ipsw).Hash -ne '66AAD071F960061DCFBDFE69773A698A59B9635C18BA9CB4478F57FD69306CB7') { throw 'Unexpected IPSW' }
 tar -xf iPod_13.1.3.ipsw Firmware-13.6.3
 node -e "const fs=require('node:fs');fs.writeFileSync(process.argv[2],fs.readFileSync(process.argv[1]).subarray(0x4600,0x73a000),{flag:'wx'});" Firmware-13.6.3 package-13.osos.bin
-(Get-FileHash package-13.osos.bin).Hash   # F7B7670BAFD1D6AC45EFFA00B4D314550C030218A953468CFC6057D6D80E6EA7
+if ((Get-FileHash package-13.osos.bin).Hash -ne 'F7B7670BAFD1D6AC45EFFA00B4D314550C030218A953468CFC6057D6D80E6EA7') { throw 'Unexpected OSOS' }
 
 node --test "$d\build.test.mjs" "$d\virtual-disk.test.mjs"
 clang -std=c11 -O2 -Wall -Wextra -Werror "$d\marker.c" "$d\marker.test.c" -o marker-test.exe
@@ -148,6 +150,7 @@ lto = "thin"
 codegen-units = 1
 '@ | Set-Content emu\Cargo.toml
 cargo build --release --manifest-path emu\Cargo.toml -p ipod-machine
+if ($LASTEXITCODE) { throw 'Emulator build failed' }
 $bin = "$work\emu\target\release"
 
 # A deliberately fake identity, and drives built from the package-13 IPSW.
@@ -169,7 +172,9 @@ function Show-About($name) {
     & "$bin\trace.exe" 30000000000 --osos-from-disk "--disk=run-$name.img" --disk-writable --boot-osos `
         --flash=synthetic-nor.bin --sysinfo=0x02000000 --bcm --pmu --until=22s "--wheel=$wheel" `
         "--bcm-film=e0000:140:f0:2M:film-$name" > "$name.log"
+    $code = $LASTEXITCODE
     Remove-Item "run-$name.img"
+    if ($code) { throw "$name did not boot; see $name.log" }
     "$work\film-$name\" + (Get-Content "film-$name\frames.tsv" | Select-Object -Last 1).Split("`t")[1]
 }
 Show-About stock; Show-About m1a; Show-About m1b
