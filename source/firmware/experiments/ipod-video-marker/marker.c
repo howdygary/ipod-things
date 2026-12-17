@@ -1,17 +1,19 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Label ABI and vtable-hook approach adapted from TheFauxDreamer/iPod5.5Firm,
+ * Guarded call-site recipe pattern adapted from TheFauxDreamer/iPod5.5Firm,
  * commit 43eda56bcef7375c53462e2df54da61a6a9a5a16 (GPL-2.0-or-later).
  */
 
-extern void label_draw(void *view, const char *text, void *options);
+/* Apple's About version formatter: a length-prefixed UTF-16 string, at most 255 units. */
+extern void version_format(unsigned short *text);
 
-void video_marker_draw(void *view, const char *text, void *options)
+void video_version_hook(unsigned short *text)
 {
-    /* About View 24540, element 11; do not mistake a song called "1.3" for it. */
-    if (view && text &&
-        *(const unsigned short *)((const unsigned char *)view + 0x1c) == 0x63f8 &&
-        text[0] == '1' && text[1] == '.' && text[2] == '3' && text[3] == '\0') {
-        text = "1.3 RevisionOS";
+    static const char marker[] = "1.3 RevisionOS";
+
+    version_format(text);
+    if (text[0] == 3 && text[1] == '1' && text[2] == '.' && text[3] == '3') {
+        for (unsigned i = 0; i < sizeof(marker) - 1; ++i)
+            text[i + 1] = (unsigned char)marker[i];
+        text[0] = sizeof(marker) - 1;
     }
-    label_draw(view, text, options);
 }

@@ -1,14 +1,17 @@
 # Experimental iPod Video markers (M1a/M1b)
 
-**Offline proof of concept, not iPod Video support or an installer. Do not flash
-the output.** Neither emulator display nor physical-device behavior has been
-validated. The supported RevisionOS Classic installer is unchanged.
+**Proof of concept, not iPod Video support or an installer. Do not flash the
+output.** Both markers have run in an emulator with a synthesized boot ROM; no
+physical-device behavior has been validated. The supported RevisionOS Classic
+installer is unchanged.
 
-The default M1a ARMv4T hook is intended to change only Settings > About's software value from
-`1.3` to `1.3 RevisionOS`. It forwards every draw to Apple's original method
-exactly once, preserving the view and options. Other labels, other text values,
-playback, files, and boot logic are not intentionally changed. This does not load
-RevisionOS core or extensions.
+- **M1a** (default): Settings > About shows `1.3 RevisionOS` instead of `1.3`.
+- **M1b** (`--variant file`): About shows the text of `/Revision/hello.txt` on
+  the data volume, read once per boot through Apple's own allocator and file
+  APIs. If the file is unavailable, it falls back to `1.3 RevisionOS`.
+
+Other labels, playback, files, and boot logic are not intentionally changed.
+Neither variant loads RevisionOS core or extensions.
 
 ## Input and build
 
@@ -25,6 +28,7 @@ private directory:
 ```powershell
 node -e "const fs=require('node:fs');fs.writeFileSync(process.argv[2],fs.readFileSync(process.argv[1]).subarray(0x4600,0x73a000),{flag:'wx'});" 'C:\Private\Firmware-13.6.3' 'C:\Private\package-13.osos.bin'
 node .\source\firmware\experiments\ipod-video-marker\build.mjs --input 'C:\Private\package-13.osos.bin' --output-dir 'C:\Private\video-marker'
+node .\source\firmware\experiments\ipod-video-marker\build.mjs --variant file --input 'C:\Private\package-13.osos.bin' --output-dir 'C:\Private\video-file-marker'
 ```
 
 The input must be exactly 7,559,680 bytes with SHA-256
@@ -39,52 +43,59 @@ the payload and ELF, relocation/attribute/disassembly reports, stack usage, and
 builder opens regular local files only; it has no device, partition, restore,
 or flashing operation.
 
-## M1a evidence and bounds
+## Hook point and evidence
 
-The recipe checks the complete input hash and size, the original draw pointer
-`0x244924` at `0x677a14`, the `0xaa55aa55` end marker at `0x7358c0`, and empty
-padding after that marker. It changes only that vtable pointer and a payload
-starting at `0x7358d0`, bounded by the original image end `0x735a00` (304 bytes).
-The linker rejects mutable data and excess payload size. No OSOS growth,
-resource relocation, new heap reservation, or separate RAM arena is involved.
+Both variants replace one instruction: `bl 0x9ee70` at `0x1e8a94` becomes a call
+to the payload at `0x7358d0`. The recipe refuses any input whose word there is
+not exactly that original call. The payload calls Apple's formatter itself and
+substitutes text only when the result is exactly `1.3`.
 
-The About version is element 11 of View 24540, generic-label class `0x1580`,
-element ID `0x63f8`. The provider's `0x63f8` case calls the version formatter at
-`0x9ee70`. The constructor at `0x21af84` copies the resource element ID to object
-offset `0x1c`. The generic label constructor selects vtable `0x677920`, whose
-draw slot at `+0xf4` points to `0x244924`. This allows a vtable-only hook: the
-unrelated row-label path that directly calls `0x244924` is left alone.
+- The About version is element 11 of View 24540, generic-label class `0x1580`,
+  element ID `0x63f8`. The provider at `0x1e804c` compares the property ID with
+  the `0x63f8` literal at `0x1e85c0`; its `beq` at `0x1e82ac` is the **only**
+  branch to `0x1e8a90`, and nothing branches to `0x1e8a94` directly.
+- `0x9ee70` has **exactly one caller** in the whole image: `0x1e8a94`.
+- The formatter writes a length-prefixed UTF-16 string, at most 255 units,
+  into the provider's buffer at `sp+20`. The provider reserves a 532-byte frame
+  (`sub sp, sp, #0x214` at `0x1e8058`), so that buffer has 512 bytes. The
+  copy at `0x1e8ad8` (`0x1e99c0`) converts it to UTF-8 at provider offset
+  `+0xe0`, which the label then lays out and draws.
+
+An earlier revision instead replaced the generic label's draw pointer at
+`0x677a14`. In the emulator that hook ran and M1b read its file, but the label
+had already been sized for `1.3`, so `Hello RevisionOS` was clipped to `He`
+and `1.3 RevisionOS` rendered exactly like stock `1.3`. Substituting before the
+provider stores the text lets layout size the new value.
+
+## Placement and RAM bounds
+
+The recipe checks the complete input hash and size, the call word, the
+`0xaa55aa55` end marker at `0x7358c0`, and empty padding after that marker.
+Payloads start at `0x7358d0`. M1a fits in the original image end `0x735a00`
+(304 bytes). The linker rejects excess payload size and mutable data other
+than M1b's declared cache word.
 
 The reset path at `0x27c..0x294` compares masked image-end and data-region
 literals; RAM initialization at `0xc90` uses the image-end literal at `0xdec`
-and data-region base `0x10800000` at `0xdf0`. The proposed payload remains inside
-the existing image and below that 8 MiB data boundary. Its physical SDRAM alias
-is `0x107358d0`, also within 32 MiB starting at `0x10000000`. It neither assumes
-64 MiB nor changes Apple's RAM detection. Static evidence is not proof against
-all runtime overwrites, DMA, or actual-board differences.
+and data-region base `0x10800000` at `0xdf0`. Payloads remain below that 8 MiB
+data boundary. The physical SDRAM alias `0x107358d0` is also within 32 MiB
+starting at `0x10000000`. Neither variant assumes 64 MiB or changes Apple's RAM
+detection. This is not proof against all runtime overwrites, DMA, or
+actual-board differences.
 
-With LLVM 23.1.4 the payload is 111 bytes, adds zero stack bytes, and has two
-resolved relocations: a branch to Apple's draw method and a pointer to the
-marker string. The candidate image SHA-256 is
-`8e89d9b2fd48222545eae24911f176d010bcefcf16e713207f902202a221a7b3`.
+With LLVM 23.1.4, M1a is 127 bytes, uses an 8-byte stack frame, and has two
+resolved relocations: the call to `0x9ee70` and a pointer to its marker
+string. The candidate OSOS SHA-256 is
+`e1484c395c802ad1336c5bac9976603b37a819269e0cef3d513ebc8f181cde7e`.
 Different toolchains must be reviewed again; inspect the emitted reports.
 
 ## M1b: cached file-read seed
 
-This optional variant reads `/Revision/hello.txt` on the data volume and displays
-its text instead of About's exact `1.3` value. It is not an executable extension
-loader. Build it separately:
-
-```powershell
-node .\source\firmware\experiments\ipod-video-marker\build.mjs --variant file --input 'C:\Private\package-13.osos.bin' --output-dir 'C:\Private\video-file-marker'
-```
-
-Only the first matching About draw allocates and reads. It sets an in-progress
-cache value before calling Apple, preventing a reentrant draw from starting a
-second load. Later draws use the cached result; changing the file requires a
-fresh boot. Other labels and text values still forward unchanged. Synchronous
-disk access in this context follows `album_art.c`'s existing lazy label-render
-loads and caching; it is not proof of deadlock-free behavior on this hardware.
+The first matching provider call (opening About) allocates and reads. It sets
+an in-progress cache value before calling Apple, so a nested call cannot start
+a second load. Later calls use the cached result; changing the file requires a
+fresh boot. Synchronous disk access in UI context follows `album_art.c`'s
+lazy, cached loads.
 
 The verified calls are allocator `0x25a974`, free `0x25a8e4`, open `0x08f38c`,
 read `0x08f464`, and close `0x08f184`. The path is encoded as
@@ -109,26 +120,23 @@ overhead and temporary file-I/O allocations are additional.
 
 Unlike M1a, M1b **grows raw OSOS by 1,536 bytes**, from `0x735a00` to
 `0x736000`, the observed zero-extended package-25 boundary. It still accepts
-only the package-13 input. The payload budget becomes 1,840 bytes. This is
-within the same 8 MiB image region, not evidence that the actual firmware
-partition has free space. It requires a different, reviewed packaging step:
-update OSOS length/checksum and preserve or safely relocate subsequent images.
-Do not pass it to the earlier unmodified raw-write mechanism.
+only the package-13 input. The payload budget becomes 1,840 bytes. A stock
+firmware partition built from this package has no free space after OSOS, so
+any container must move `rsrc` and `aupd`; see the emulator section. Do not pass
+it to the raw-write mechanism discussed below.
 
-With LLVM 23.1.4, M1b uses 764 payload bytes at `[0x7358d0, 0x735bcc)`, including
-exactly four initialized writable cache bytes at `0x735bc8`, and a 40-byte stack
+With LLVM 23.1.4, M1b is 768 bytes at `[0x7358d0, 0x735bd0)`, including exactly
+four initialized writable cache bytes at `0x735bcc`, and uses a 40-byte stack
 frame. No BSS, startup initializer, additional mutable section, or runtime
-helper is linked. The cache's initial zero word is checked by the recipe.
-There are six resolved firmware-call relocations and ten internal pointer
-relocations. The raw candidate SHA-256 is
-`7dd469b11f02dccd8319e1d9b8371ec535d483ed7405af76cdd0b05745f64ee2`.
-Neither its writable-state lifetime nor its file access/display has been
-emulator- or hardware-validated.
+helper is linked; the recipe checks the cache starts at zero. There are six
+resolved firmware-call relocations and ten internal pointer relocations. The
+candidate OSOS SHA-256 is
+`e28813fe0aad576beb77da2070abb740923e8a0203d7b68b8e55478ced44e941`.
 
 ## Local checks
 
 ```powershell
-node --test .\source\firmware\experiments\ipod-video-marker\build.test.mjs
+node --test .\source\firmware\experiments\ipod-video-marker\build.test.mjs .\source\firmware\experiments\ipod-video-marker\virtual-disk.test.mjs
 clang -std=c11 -O2 -Wall -Wextra -Werror .\source\firmware\experiments\ipod-video-marker\marker.c .\source\firmware\experiments\ipod-video-marker\marker.test.c -o C:\Private\marker-test.exe
 & C:\Private\marker-test.exe
 clang -std=c11 -O2 -Wall -Wextra -Werror .\source\firmware\experiments\ipod-video-marker\file-marker.c .\source\firmware\experiments\ipod-video-marker\file-marker.test.c -o C:\Private\file-marker-test.exe
@@ -140,23 +148,63 @@ foreach ($case in 0..16) {
 ```
 
 Synthetic fixtures contain no Apple firmware. These checks cover rejected
-inputs/padding/overflow, write boundaries, exact About-text selection, unchanged
-other labels, and exactly-once forwarding. File tests additionally exercise
-one load per boot, reentrancy, fallback, error cleanup, EOF, and text limits.
-Each file scenario runs in a separate process to model a cold cache.
-Native tests do not emulate the iPod.
+inputs/calls/padding/overflow, write boundaries, the BL encoding, exact
+`1.3` selection, untouched other values, and one formatter call per provider
+call. File tests additionally exercise one load per boot, reentrancy, fallback,
+error cleanup, EOF, and text limits; each scenario runs in a separate process
+to model a cold cache. Virtual-drive tests cover in-place replacement, growth,
+and refusal of unexpected baselines and unsafe layouts.
 
-The inspected Windows release of
-[siggifly/ipod-emulator v0.4.0](https://github.com/siggifly/ipod-emulator/releases/tag/v0.4.0)
-requires a user-supplied 1 MiB NOR dump, including for its documented warm-boot
-recipe. No such dump is available. Newer source has synthetic-NOR support, but
-requires a Rust build toolchain not present in the investigation environment.
-The user-level install was blocked by sandbox policy on
-`C:\Users\hsugary\.cargo\bin`; it was not retried or relocated. Current GUI
-source access was also denied, preventing verification of its Windows boot and
-control arguments. No boot, rendered marker, audio, or flash-adapter behavior
-is claimed. Synthetic Apple NOR must not be confused with the stub NOR used by
-the emulator's third-party-OS path.
+## Emulator test
+
+Tested with [siggifly/ipod-emulator](https://github.com/siggifly/ipod-emulator)
+at `561457307a90622fa24224b55b8325ec5450382c` (GPL-3.0), a third-party tool
+that is not included here. Only its dependency-free crates `arm7tdmi` and
+`ipod-machine` are needed; build them in a standalone Cargo workspace. At that
+commit, `tools/ipod-machine/src/hw/usbbus.rs` uses Unix-domain sockets and does
+not compile on Windows; a local shim making `Link::listen` return `Unsupported`
+on non-Unix (only the optional `--usb-socket=` feature) is sufficient.
+
+```powershell
+ipod-boot make-nor --model A002 --serial DEMODEMO001 --guid 000A270000000001 C:\Private\lab\synthetic-nor.bin
+ipod-boot make-disk C:\Private\iPod_13.1.3.ipsw C:\Private\lab\stock.img 4194304
+node .\source\firmware\experiments\ipod-video-marker\virtual-disk.mjs --disk C:\Private\lab\stock.img --osos C:\Private\video-file-marker\patched.osos.bin --output C:\Private\lab\m1b.img
+ipod-boot put-files C:\Private\lab\m1b.img C:\Private\lab\sample-files
+trace 30000000000 --osos-from-disk --disk=C:\Private\lab\work.img --disk-writable --boot-osos --flash=C:\Private\lab\synthetic-nor.bin --sysinfo=0x02000000 --bcm --pmu --until=22s --wheel=<script> --bcm-film=e0000:140:f0:2M:C:\Private\lab\film
+```
+
+The ROM identity is deliberately fake. `sample-files\Revision\hello.txt` holds
+`Hello RevisionOS`. Boot a fresh copy (`work.img`) each time: the run writes
+the drive. `--osos-from-disk` without `--cold-boot` is the high-level boot the
+emulator's window uses; the `warm` recipe is a different memory map. The
+wheel script, in simulated time, picks English, moves four rows with one
+`touch, rotate=+8, release` gesture each, and opens Settings > About:
+
+```text
+@6s:touch,+100ms:press=select,+200ms:release,@9s:touch,+100ms:rotate=+8,+300ms:release,@10s:touch,+100ms:rotate=+8,+300ms:release,@11s:touch,+100ms:rotate=+8,+300ms:release,@12s:touch,+100ms:rotate=+8,+300ms:release,@14s:touch,+100ms:press=select,+200ms:release,@16s:touch,+100ms:press=select,+200ms:release
+```
+
+`virtual-disk.mjs` edits a **copy** of an emulator drive image, never a device.
+It requires the drive's OSOS to match the package-13 baseline and its checksums
+to reproduce. M1a is replaced in place; for M1b it moves `rsrc` and `aupd` by
+`0x600` and grows partition 0 by three sectors, only into verified-empty space
+before the data partition. It then reads every image back.
+
+| Drive | About > Version | ATA commands |
+|---|---|---|
+| stock | `1.3` | 521 |
+| M1a | `1.3 RevisionOS` | 521 |
+| M1b, no file | `1.3 RevisionOS` | 521 |
+| M1b, `Hello RevisionOS` | `Hello RevisionOS` | 522 |
+| M1b, 39-byte file | `RevisionOS: text size` | 522 |
+
+Every settled screen before About — boot logo, language list, each main-menu
+highlight, and Settings — is pixel-identical to stock in all three marker
+runs. Reopening About gives an identical frame and still only one extra ATA
+command per boot. The emulator has no audio, uses synthesized co-processor
+replies and a high-level boot instead of Apple's bootloader, and models
+neither a flash adapter nor this iPod's board. A successful emulator run is not
+evidence that a device write is safe.
 
 ## Gate before any separately approved device test
 
@@ -177,8 +225,8 @@ does not check every short read/directory write and lacks a complete partition
 size check; a reviewed, hardened writer and byte-for-byte readback are required
 before recommending a test. Its raw `.bin` path has no model/hash guard.
 Windows `ipodpatcher` even requests RW handles for scan/read operations.
-M1b's growth adds a separate layout/space gate: this method cannot be assumed
-to preserve `rsrc` or other images without a reviewed repacker.
+M1b's growth adds a separate layout/space gate: the device's partition layout
+must have room, and later images must be preserved or safely moved.
 
 Only after explicit approval and those gates would a test write the candidate,
 read it back, reboot, and inspect Settings > About. Restore the backed-up stock
@@ -192,12 +240,13 @@ recovery option; no recovery procedure has been rehearsed here.
 
 ## Provenance
 
-Label ABI, vtable hooking, padding placement, and expected-word/hash recipe
-patterns follow
+The file and allocator ABI, lazy cached loading, padding placement, and
+expected-word/hash recipe patterns follow
 [TheFauxDreamer/iPod5.5Firm](https://github.com/TheFauxDreamer/iPod5.5Firm/tree/43eda56bcef7375c53462e2df54da61a6a9a5a16):
 `patches/album-art/album_art.c`, its patch manifest, `docs/firmware-format.md`,
 `src/ipodfw/patcher.py`, `re/home-screen-views.py`, and
 `mac/Sources/IPodFWKit/FirmwareVersion.swift`. Its `pyproject.toml` declares
 GPL-2.0-or-later, compatible with this GPL-3.0-only adaptation; see root NOTICE.
-Apple addresses above were corroborated against the pinned package-13 OSOS,
-but remain offline candidates, not hardware-validated integration points.
+The version call site, formatter string format, and buffer bound come from this
+directory's own analysis of package 13. Apple addresses above were corroborated
+against the pinned package-13 OSOS and exercised only in the emulator.

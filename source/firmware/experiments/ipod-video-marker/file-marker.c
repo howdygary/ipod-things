@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * File ABI and lazy draw-context loading follow TheFauxDreamer/iPod5.5Firm,
+ * File ABI and lazy, cached UI-context loading follow TheFauxDreamer/iPod5.5Firm,
  * album_art.c at 43eda56bcef7375c53462e2df54da61a6a9a5a16 (GPL-2.0-or-later).
  */
 
-extern void label_draw(void *view, const char *text, void *options);
+/* Apple's About version formatter: a length-prefixed UTF-16 string, at most 255 units. */
+extern void version_format(unsigned short *text);
 extern void *fw_alloc(unsigned size);
 extern void fw_free(void *memory);
 extern int file_open(void *path, void *handle, int zero, unsigned mode);
@@ -28,7 +29,7 @@ static void load_text(void)
     unsigned length = 27;
     int status, close_status;
 
-    /* A nested draw sees a stable status instead of starting another operation. */
+    /* A nested call sees a stable status instead of starting another operation. */
     cached_text = "RevisionOS: loading";
     file = fw_alloc(sizeof(*file));
     if (!file) {
@@ -80,14 +81,20 @@ release:
     fw_free(file);
 }
 
-void video_marker_draw(void *view, const char *text, void *options)
+void video_version_hook(unsigned short *text)
 {
-    if (view && text &&
-        *(const unsigned short *)((const unsigned char *)view + 0x1c) == 0x63f8 &&
-        text[0] == '1' && text[1] == '.' && text[2] == '3' && text[3] == '\0') {
-        if (!cached_text)
-            load_text();
-        text = cached_text;
+    const char *source;
+    unsigned length = 0;
+
+    version_format(text);
+    if (text[0] != 3 || text[1] != '1' || text[2] != '.' || text[3] != '3')
+        return;
+    if (!cached_text)
+        load_text();
+    source = cached_text;
+    while (length < 32 && source[length]) {
+        text[length + 1] = (unsigned char)source[length];
+        ++length;
     }
-    label_draw(view, text, options);
+    text[0] = (unsigned short)length;
 }

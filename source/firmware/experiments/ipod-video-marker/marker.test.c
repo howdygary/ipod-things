@@ -1,50 +1,42 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include <assert.h>
-#include <stddef.h>
 #include <string.h>
 
-void video_marker_draw(void *view, const char *text, void *options);
+void video_version_hook(unsigned short *text);
 
-static void *seen_view;
-static const char *seen_text;
-static void *seen_options;
+static const char *formatted;
 static unsigned calls;
 
-void label_draw(void *view, const char *text, void *options)
+void version_format(unsigned short *text)
 {
-    seen_view = view;
-    seen_text = text;
-    seen_options = options;
+    unsigned length = (unsigned)strlen(formatted);
     ++calls;
+    text[0] = (unsigned short)length;
+    for (unsigned i = 0; i < length; ++i)
+        text[i + 1] = (unsigned char)formatted[i];
 }
 
-static void check(unsigned short element, const char *text, int replace)
+static void check(const char *value, const char *expected)
 {
-    struct {
-        unsigned char padding[0x1c];
-        unsigned short element;
-    } view = {{0}, element}, before = view;
-    int options = 0;
+    unsigned short text[256];
+    unsigned length = (unsigned)strlen(expected);
+    memset(text, 0xa5, sizeof(text));
+    formatted = value;
     calls = 0;
-    video_marker_draw(&view, text, &options);
-    assert(calls == 1);
-    assert(seen_view == &view && seen_options == &options);
-    assert(memcmp(&view, &before, sizeof(view)) == 0);
-    if (replace) {
-        assert(strcmp(seen_text, "1.3 RevisionOS") == 0);
-    } else {
-        assert(seen_text == text);
-    }
+    video_version_hook(text);
+    assert(calls == 1 && text[0] == length);
+    for (unsigned i = 0; i < length; ++i)
+        assert(text[i + 1] == (unsigned char)expected[i]);
+    for (unsigned i = length + 1; i < 256; ++i)
+        assert(text[i] == 0xa5a5);
 }
 
 int main(void)
 {
-    check(0x63f8, "1.3", 1);
-    check(0x63bd, "1.3", 0);
-    check(0x63f8, "1.3.1", 0);
-    check(0x63f8, "1", 0);
-    check(0x63f8, "", 0);
-    check(0x63f8, NULL, 0);
-    check(0x63f8, "\001opaque", 0);
+    check("1.3", "1.3 RevisionOS");
+    check("1.3.1", "1.3.1");
+    check("1.2", "1.2");
+    check("13", "13");
+    check("", "");
     return 0;
 }

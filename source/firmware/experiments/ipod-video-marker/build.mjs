@@ -17,8 +17,9 @@ export const recipe = Object.freeze({
     markerWord: 0xaa55aa55,
     start: 0x7358d0,
     limit: 0x735a00,
-    site: 0x677a14,
-    expected: 0x244924,
+    // The About version provider's call to Apple's version formatter, its only caller.
+    site: 0x1e8a94,
+    original: 0x9ee70,
 });
 export const fileRecipe = Object.freeze({
     ...recipe,
@@ -32,16 +33,25 @@ export function sha256(bytes) {
     return createHash('sha256').update(bytes).digest('hex');
 }
 
+/** ARM-state `bl to` placed at `from`. */
+export function branchLink(from, to) {
+    const offset = (to - from - 8) / 4;
+    assert(from % 4 === 0 && Number.isInteger(offset) && offset >= -0x800000 && offset < 0x800000,
+        'Call target out of range');
+    return (0xeb000000 | (offset & 0xffffff)) >>> 0;
+}
+
 export function validateInput(input, spec = recipe) {
     assert.equal(input.length, spec.bytes, 'OSOS size mismatch');
     assert.equal(sha256(input), spec.sha256, 'OSOS SHA-256 mismatch');
-    assert.equal(input.readUInt32LE(spec.marker), spec.markerWord, 'End marker mismatch');
-    assert.equal(input.readUInt32LE(spec.site), spec.expected, 'Draw pointer mismatch');
     assert(spec.start % 4 === 0 && spec.start > spec.marker + 4 &&
         spec.start < spec.limit && spec.limit <= (spec.outputBytes ?? input.length) &&
         (spec.outputBytes ?? input.length) >= input.length &&
         (spec.outputBytes ?? input.length) <= 0x800000, 'Invalid payload bounds');
     assert(spec.site + 4 <= spec.start || spec.site >= spec.limit, 'Overlapping patch sites');
+    assert.equal(input.readUInt32LE(spec.marker), spec.markerWord, 'End marker mismatch');
+    assert.equal(input.readUInt32LE(spec.site), branchLink(spec.site, spec.original),
+        'Call site mismatch');
     assert(input.subarray(spec.marker + 4, spec.limit).every(byte => byte === 0),
         'Expected image padding is not empty');
 }
@@ -58,7 +68,7 @@ export function applyPayload(input, payload, spec = recipe) {
     const output = Buffer.alloc(spec.outputBytes ?? input.length);
     input.copy(output);
     payload.copy(output, spec.start);
-    output.writeUInt32LE(spec.start, spec.site);
+    output.writeUInt32LE(branchLink(spec.site, spec.start), spec.site);
     assert(output.subarray(0, spec.site).equals(input.subarray(0, spec.site)));
     assert(output.subarray(spec.site + 4, spec.start)
         .equals(input.subarray(spec.site + 4, spec.start)));
@@ -117,19 +127,19 @@ function build() {
         '-o', out('marker.o'),
     ]);
     const symbols = {
-        label_draw: spec.expected,
+        version_format: spec.original,
         ...(values.variant === 'file' ? {
             fw_alloc: 0x25a974, fw_free: 0x25a8e4,
             file_open: 0x08f38c, file_read: 0x08f464, file_close: 0x08f184,
         } : {}),
     };
     fs.writeFileSync(out('marker.ld'), `
-ENTRY(video_marker_draw)
+ENTRY(video_version_hook)
 ${Object.entries(symbols).map(([name, value]) => `${name} = 0x${value.toString(16)};`).join('\n')}
 SECTIONS {
   . = 0x${spec.start.toString(16)};
   .payload : {
-    *(.text.video_marker_draw) *(.text*) *(.rodata*)
+    *(.text.video_version_hook) *(.text*) *(.rodata*)
     ${spec.stateBytes ? '. = ALIGN(4);' : ''}
     __marker_state_start = .;
     KEEP(*(.marker_state))
@@ -171,8 +181,8 @@ ASSERT(ADDR(.payload) + SIZEOF(.payload) <= 0x${spec.limit.toString(16)}, "Paylo
         extraImageBytes: output.length - input.length,
         writableStateBytes: spec.stateBytes ?? 0,
         entry: `0x${spec.start.toString(16)}`,
-        pointerSite: `0x${spec.site.toString(16)}`,
-        originalDraw: `0x${spec.expected.toString(16)}`,
+        callSite: `0x${spec.site.toString(16)}`,
+        originalCall: `0x${spec.original.toString(16)}`,
         compiler: run('clang', ['--version']).split(/\r?\n/)[0],
         stackUsage: fs.readFileSync(out('marker.su'), 'utf8').trim(),
     };

@@ -3,32 +3,44 @@
 #include <stdlib.h>
 #include <string.h>
 
-void video_marker_draw(void *view, const char *text, void *options);
+void video_version_hook(unsigned short *text);
 
-static struct {
-    unsigned char padding[0x1c];
-    unsigned short element;
-} view = {{0}, 0x63f8};
-static int options, scenario;
-static unsigned allocations, opens, reads, closes, releases, draws;
+static int scenario;
+static unsigned allocations, opens, reads, closes, releases, formats, calls;
 static unsigned char *memory;
-static const char *seen_text;
+static const char *formatted;
 
-void label_draw(void *object, const char *text, void *argument)
+void version_format(unsigned short *text)
 {
-    assert(object == &view && argument == &options);
-    seen_text = text;
-    ++draws;
+    unsigned length = (unsigned)strlen(formatted);
+    ++formats;
+    text[0] = (unsigned short)length;
+    for (unsigned i = 0; i < length; ++i)
+        text[i + 1] = (unsigned char)formatted[i];
+}
+
+/* One provider call: Apple formats `value`, and the hook must leave exactly `expected`. */
+static void call(const char *value, const char *expected)
+{
+    unsigned short text[256];
+    unsigned length = (unsigned)strlen(expected), first = ++calls, before = formats;
+    memset(text, 0xa5, sizeof(text));
+    formatted = value;
+    video_version_hook(text);
+    /* One format per provider call, counting a call nested inside loading. */
+    assert(formats - before == calls - first + 1 && text[0] == length);
+    for (unsigned i = 0; i < length; ++i)
+        assert(text[i + 1] == (unsigned char)expected[i]);
+    for (unsigned i = length + 1; i < 256; ++i)
+        assert(text[i] == 0xa5a5);
 }
 
 void *fw_alloc(unsigned size)
 {
     assert(size == 340);
     assert(++allocations == 1);
-    if (scenario == 10) {
-        video_marker_draw(&view, "1.3", &options);
-        assert(strcmp(seen_text, "RevisionOS: loading") == 0);
-    }
+    if (scenario == 10)
+        call("1.3", "RevisionOS: loading");
     if (scenario == 8)
         return NULL;
     memory = malloc(size);
@@ -87,11 +99,8 @@ int main(int argc, char **argv)
     assert(argc == 2);
     scenario = atoi(argv[1]);
     assert(scenario >= 0 && scenario <= 16);
-    view.element = 0x63bd;
-    video_marker_draw(&view, "1.3", &options);
-    assert(allocations == 0 && strcmp(seen_text, "1.3") == 0);
-    view.element = 0x63f8;
-    video_marker_draw(&view, "1.3", &options);
+    call("1.2", "1.2");
+    assert(allocations == 0);
     const char *expected = scenario == 1 ? "1.3 RevisionOS" :
         scenario == 2 ? "RevisionOS: open error" :
         scenario == 3 || scenario == 12 ? "RevisionOS: read error" :
@@ -101,7 +110,7 @@ int main(int argc, char **argv)
         "RevisionOS: text size" :
         scenario == 8 ? "RevisionOS: alloc error" :
         scenario == 16 ? "123456789012345678901234" : "Hello RevisionOS";
-    assert(strcmp(seen_text, expected) == 0);
+    call("1.3", expected);
     assert(allocations == 1);
     assert(opens == (unsigned)(scenario != 8));
     unsigned opened = scenario != 1 && scenario != 2 && scenario != 8;
@@ -110,14 +119,11 @@ int main(int argc, char **argv)
     if (scenario >= 12 && scenario <= 15)
         failed = 1;
     assert(releases == failed);
-    unsigned previous_draws = draws;
-    video_marker_draw(&view, "1.3", &options);
-    assert(draws == previous_draws + 1 && strcmp(seen_text, expected) == 0);
+    call("1.3", expected);
     assert(allocations == 1 && opens == (unsigned)(scenario != 8));
     assert(reads == opened && closes == opened && releases == failed);
-    view.element = 0x63bd;
-    video_marker_draw(&view, "1.3", &options);
-    assert(strcmp(seen_text, "1.3") == 0 && allocations == 1);
+    call("1.3.1", "1.3.1");
+    assert(allocations == 1);
     free(memory);
     return 0;
 }
