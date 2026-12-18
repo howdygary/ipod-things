@@ -233,9 +233,8 @@ static void vr_photo_left(struct vr_text *t, int n, const char *one, const char 
 /* The photo step's part of the report. */
 static void vr_photos(struct vr_text *t, const struct vs_report *in)
 {
-    static const char convert[] = "  Export them as JPEG (Photos: File > Export; Finder: Quick Actions > Convert\r\n"
-                                  "  Image), or run copy-photos.mjs from the ipod-things repository, which converts\r\n"
-                                  "  and shrinks photos for the iPod.";
+    static const char *const why[VP_SKIP_N] = { "HEIC", "PNG", "progressive JPEG", "other format", "too large",
+                                                 "could not be read", "over the limit" };
     const struct vp_result *p = in->photo;
     int k, any = 0, left = 0;
     for (k = 0; k < VP_SKIP_N; k++) left += p->skipped[k];
@@ -272,21 +271,28 @@ static void vr_photos(struct vr_text *t, const struct vs_report *in)
     vr_line(t, "");
     vr_line(t, "Not added to the Photo Library:");
     if (left) any = 1;
-    vr_photo_left(t, p->skipped[VP_SKIP_HEIC], "HEIC photo.", "HEIC photos.", " The iPod shows JPEG photos only.");
-    if (p->skipped[VP_SKIP_HEIC]) vr_line(t, convert);
-    vr_photo_left(t, p->skipped[VP_SKIP_PNG], "PNG image.", "PNG images.", " The iPod shows JPEG photos only.");
-    if (p->skipped[VP_SKIP_PNG]) vr_line(t, convert);
-    vr_photo_left(t, p->skipped[VP_SKIP_PROGRESSIVE], "progressive JPEG.", "progressive JPEGs.",
-                  " The iPod reads baseline JPEG (copy-photos.mjs makes one).");
+    vr_photo_left(t, p->skipped[VP_SKIP_HEIC], "HEIC photo", "HEIC photos", " (iPhone's High Efficiency format).");
+    vr_photo_left(t, p->skipped[VP_SKIP_PNG], "PNG image", "PNG images", " (screenshots and the like).");
+    vr_photo_left(t, p->skipped[VP_SKIP_PROGRESSIVE], "progressive JPEG", "progressive JPEGs",
+                  ": the iPod reads baseline JPEG only.");
     vr_photo_left(t, p->skipped[VP_SKIP_OTHER], "image", "images",
                   " in a format the iPod can't show (GIF, TIFF, RAW, CMYK JPEG and the like).");
-    vr_photo_left(t, p->skipped[VP_SKIP_LARGE], "photo", "photos",
-                  " too large for the iPod's memory (over 12 MB): copy-photos.mjs shrinks them.");
+    vr_photo_left(t, p->skipped[VP_SKIP_LARGE], "photo", "photos", " too large for the iPod's memory (over 12 MB).");
     vr_photo_left(t, p->skipped[VP_SKIP_DAMAGED], "photo", "photos", " could not be read (damaged, or a copy cut short).");
     vr_photo_left(t, p->skipped[VP_SKIP_LIMIT], "photo", "photos", " over the limit of 10,000 photos.");
+    if (p->skipped[VP_SKIP_HEIC] || p->skipped[VP_SKIP_PNG] || p->skipped[VP_SKIP_PROGRESSIVE] || p->skipped[VP_SKIP_OTHER] ||
+        p->skipped[VP_SKIP_LARGE]) {
+        vr_line(t, "  The iPod shows baseline JPEG photos only. Export them as JPEG (Photos: File >");
+        vr_line(t, "  Export; Finder: Quick Actions > Convert Image), or run copy-photos.mjs from the");
+        vr_line(t, "  ipod-things repository, which converts and shrinks photos for the iPod.");
+    }
+    if (p->names) vr_line(t, left > p->names ? "  The first of them:" : "  They are:");
     for (k = 0; k < p->names && k < VP_NAMES; k++) {
         vr_add(t, "    ");
-        vr_line(t, p->name[k]);
+        vr_add(t, p->name[k]);
+        vr_add(t, " (");
+        vr_add(t, p->reason[k] < VP_SKIP_N ? why[p->reason[k]] : "?");
+        vr_line(t, ")");
     }
     if (left > k) {
         vr_add(t, "    and ");

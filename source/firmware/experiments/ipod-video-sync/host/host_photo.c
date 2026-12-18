@@ -34,6 +34,7 @@ int vp_hold(void)
     hold_calls++;
     return hold_after >= 0 && hold_calls - 1 >= hold_after;
 }
+void vp_listing(int on) { (void)on; }
 void vp_progress(uint32_t done, uint32_t total, uint32_t secs_left)
 {
     if (getenv("HOST_STATUS")) fprintf(stderr, "%8.3f s  Adding photos %u/%u, %u s left\n", (double)clock() / CLOCKS_PER_SEC, done, total, secs_left);

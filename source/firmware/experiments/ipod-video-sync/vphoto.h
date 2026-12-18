@@ -32,6 +32,7 @@ int      vp_mkdir(const char *path);
 uint32_t vp_usec(void);                                                 /* a microsecond clock */
 int      vp_hold(void);                                                 /* 1 while the Hold switch is on */
 void     vp_progress(uint32_t done, uint32_t total, uint32_t secs_left);
+void     vp_listing(int on);                                            /* 1 before the listing, 0 after: nothing is written between */
 
 /* What a run leaves for the next one to compare (kept with the music sync's start check). */
 struct vp_check {

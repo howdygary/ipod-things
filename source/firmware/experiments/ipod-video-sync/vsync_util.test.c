@@ -497,10 +497,15 @@ static void test_photo_report(void)
     assert(strstr(text, "Changes: 26 added, 0 updated, 2 moved or renamed, 1 removed\r\n"));
     assert(strstr(text, "In the Photo Library: 29 photos in 8 albums\r\n"));
     assert(strstr(text, "Left for later: 4 photos, because Hold was on."));
-    assert(strstr(text, "- 3 HEIC photos. The iPod shows JPEG photos only.\r\n  Export them as JPEG"));
-    assert(strstr(text, "- 1 PNG image. The iPod shows JPEG photos only."));
-    assert(strstr(text, "- 1 photo could not be read (damaged, or a copy cut short).\r\n"));
-    assert(strstr(text, "\r\n    Trips/IMG_0001.HEIC\r\n") && strstr(text, "\r\n    and 2 more\r\n"));
+    assert(strstr(text, "- 3 HEIC photos (iPhone's High Efficiency format).\r\n"));
+    assert(strstr(text, "- 1 PNG image (screenshots and the like).\r\n"));
+    assert(strstr(text, "- 1 photo could not be read (damaged, or a copy cut short).\r\n  The iPod shows baseline JPEG"));
+    assert(strstr(text, "  The first of them:\r\n    Trips/IMG_0001.HEIC (HEIC)\r\n") && strstr(text, "    Screenshot.png (PNG)\r\n"));
+    assert(strstr(text, "\r\n    and 2 more\r\n"));
+    {
+        const char *a = strstr(text, "Export them as JPEG");             /* the advice once */
+        assert(a && !strstr(a + 1, "Export them as JPEG"));
+    }
     assert(strstr(text, "Details: photos 0, decoded 26 in 61 ms\r\n"));
     assert(vs_report_notice(&in, lines));
     assert(!strcmp(lines[0], "5 photos not added") && !strcmp(lines[1], "4 photos left for later") && !lines[2][0]);
@@ -535,7 +540,7 @@ static void test_photo_report(void)
     in.music = VS_MUSIC_REPORTED; in.photo_rc = 0; in.outcome = VS_OUT_SYNCED; in.r = &r; in.art = &art; in.flacs = 12;
     n = vs_report_text(text, sizeof text, &in);
     assert(strstr(text, "Result: library updated.\r\n") && strstr(text, "Result: Photo Library updated.\r\n"));
-    assert(strstr(text, "- 12 FLAC files.") && strstr(text, "- 1 HEIC photo."));
+    assert(strstr(text, "- 12 FLAC files.") && strstr(text, "- 1 HEIC photo (iPhone"));
     assert(vs_report_notice(&in, lines));
     assert(!strcmp(lines[0], "12 FLAC files not added") && !strcmp(lines[1], "1 HEIC photo not added"));
     assert(!strcmp(vs_report_title(&in, lines), "GaryOS Sync"));

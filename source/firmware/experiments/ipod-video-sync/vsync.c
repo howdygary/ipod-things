@@ -695,6 +695,14 @@ int art_mkdir(const char *path)
 
 /* ---- vphoto.c's port ---- */
 int vp_open_rw(const char *path) { return art_open_rw(path); }
+
+/* The folder cache (vs_dc) for the listing only: Photos is written once the listing is done, and the
+ * cache may hold no folder that changes while it is on. */
+void vp_listing(int on)
+{
+    if (on) vs_dc.on = vs_dc.have_vol;
+    else vs_dc_end();
+}
 int vp_mkdir(const char *path) { return art_mkdir(path); }
 uint32_t vp_usec(void) { return FW_USEC; }
 int vp_hold(void) { return !(FW_GPIOA_IN & FW_HOLD_BIT); }

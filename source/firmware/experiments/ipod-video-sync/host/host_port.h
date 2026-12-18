@@ -63,6 +63,14 @@ int ls_readdir(void *dir, struct ls_dirent *e)
         e->is_dir = S_ISDIR(st.st_mode) ? 1 : 0;
         e->size = (uint32_t)st.st_size;
         e->mtime = (uint32_t)st.st_mtime;
+#ifndef _WIN32
+        if (getenv("HOST_FAT_TIMES")) {          /* a mounted FAT drive's times as the iPod reads them: local, even */
+            struct tm lt;
+            time_t t = st.st_mtime;
+            localtime_r(&t, &lt);
+            e->mtime = (uint32_t)(st.st_mtime + lt.tm_gmtoff) & ~1u;
+        }
+#endif
         return 1;
     }
     return 0;

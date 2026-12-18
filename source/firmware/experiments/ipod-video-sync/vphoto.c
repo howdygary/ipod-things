@@ -390,6 +390,7 @@ static int vp_list(const char *root, struct vp_result *r)
     vp_ls.fp = VP_FNV0;
     if (!(stack = vp_take(sizeof *stack * cap))) return -1;
     stack[sp].rel = ""; stack[sp].album = NULL; stack[sp].depth = 0; sp++;
+    vp_listing(1);
     while (sp) {
         struct frame f = stack[--sp];
         struct ls_dirent de;
@@ -446,9 +447,10 @@ static int vp_list(const char *root, struct vp_result *r)
             }
         }
         ls_closedir(d);
-        if (vp_ls.bad) return -1;
+        if (vp_ls.bad) break;
     }
-    return 0;
+    vp_listing(0);
+    return vp_ls.bad ? -1 : 0;
 }
 
 /* ---- the JPEG: what it is, its orientation and date ---- */
@@ -1579,7 +1581,10 @@ int vp_sync(const char *root, void *mem, size_t memsz, const struct vp_check *la
             long got;
             if (e->st != VP_ST_TODO) continue;
             if (held || (done && vp_hold())) { if (!held) held = 1; e->st = VP_ST_LATER; r->postponed++; continue; }
-            vp_progress(done, ntodo, done >= 2 ? (uint32_t)((uint64_t)tdec / done * (ntodo - done) / 1000000u) : 0);
+            {                                           /* the time left, once two photos tell it (0: not yet) */
+                uint32_t left = done >= 2 ? (uint32_t)((uint64_t)tdec / done * (ntodo - done) / 1000000u) : 0;
+                vp_progress(done, ntodo, done >= 2 && !left ? 1u : left);
+            }
             td = vp_usec();
             mark = vp_a.used;
             rc = VP_SKIP_DAMAGED;
