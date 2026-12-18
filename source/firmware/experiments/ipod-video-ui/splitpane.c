@@ -8,8 +8,9 @@
  * list's shadow. The timer runs, and the pane's images stay on Apple's heap, only while the main menu shows;
  * with Settings > Split Menu Off (Apple's main menu) none of it runs.
  *
- * Previews: Music and the other music rows (pane_music.c; a placeholder without it), Photos and Videos (none
- * on this iPod), Extras (an analogue clock and the date), Settings (the iPod's name, a storage bar, the free
+ * Previews: Music and the other music rows (pane_music.c; a placeholder without it), Photos (the number of
+ * photos About shows, or "No Photos"), Videos (none: GaryOS syncs no videos), Extras (an analogue clock and
+ * the date), Settings (the iPod's name, a storage bar, the free
  * space), Shuffle Songs (the name, the shuffle sign, the number of songs), Now Playing (Apple's cover of the
  * song, its title, artist and album). The pixel work is in panedraw.c.
  *
@@ -33,6 +34,7 @@ int memcmp(const void *a, const void *b, size_t n);
 #define SONG_COVER      0x63c7      /* 'Draw': the song's cover (a work surface) */
 #define IPOD_NAME       0x63f4      /* About's texts: the name, and 0x63f6 the free space */
 #define IPOD_FREE       0x63f6
+#define ABOUT_PHOTOS    0x63ca      /* About's number of photos (View 24540) */
 #define FONT_PODIUM     24124       /* Str: "Podium Sans" */
 #define DATE_STYLE      14          /* the language's short date ("Nov 4 2026"), as split-clock */
 #define FORMAT_SLOT     0x7c        /* the language manager's date format method (0x250c50) */
@@ -171,6 +173,19 @@ unsigned pane_song_count(void)
     return db ? *(uint32_t *)(db + FW_DB_TRACK_COUNT) : 0;
 }
 
+/* The number of photos as About writes it, or 0 without any: the photo library exists once Apple has loaded a
+ * Photo Database (at the start, and again when GaryOS's photo sync changed it). */
+static const char *photo_count(void)
+{
+    char *provider = FW_PROVIDER, *library;
+    const char *n;
+    if (!provider || !(library = fw_lib_resolve(*(void **)(provider + FW_PROVIDER_LIBRARY)))
+        || !*(void **)(library + FW_LIB_PHOTO))
+        return 0;
+    n = provider_text(FW_TAG_STR, ABOUT_PHOTOS);
+    return n && n[0] && (n[0] != '0' || n[1]) ? n : 0;
+}
+
 /* The time of day in seconds: the clock chip when the clock starts showing and each minute, the microsecond
  * timer in between; -1 if the chip has no date (iPod5.5Firm split-clock's test). */
 static int seconds_of_day(uint32_t now)
@@ -216,12 +231,22 @@ static uint32_t *song_cover(void)
 
 /* ---------------------------------------------------------------- previews */
 
-static void draw_empty(pane_image *im, int photo)
+static void draw_media(pane_image *im, int photo, const char *text)
 {
     int cy = im->h * 43 / 100;
     pane_gradient(im, 0, im->h, 0xf4f4f6, 0xd4d6da);
     pane_empty_icon(im, im->w / 2, cy, photo);
-    pane_text(im, photo ? "No Photos" : "No Videos", 4, im->w - 4, cy + 46, cy + 70, 16, 0x5a5f68, PANE_ALIGN_CENTRE);
+    pane_text(im, text, 4, im->w - 4, cy + 46, cy + 70, 16, 0x5a5f68, PANE_ALIGN_CENTRE);
+}
+
+static void draw_photos(pane_image *im)
+{
+    const char *n = photo_count();
+    if (n) {
+        copy_text(words, n);
+        vs_snprintf(line, sizeof line, words[0] == '1' && !words[1] ? "%s Photo" : "%s Photos", words);
+    }
+    draw_media(im, 1, n ? line : "No Photos");
 }
 
 static void draw_extras(pane_image *im)
@@ -307,8 +332,8 @@ static void render(int kind, uint32_t now)
 {
     uint32_t t0 = FW_USEC_NOW, us;
     switch (kind) {
-    case PV_PHOTOS: draw_empty(&img, 1); break;
-    case PV_VIDEOS: draw_empty(&img, 0); break;
+    case PV_PHOTOS: draw_photos(&img); break;
+    case PV_VIDEOS: draw_media(&img, 0, "No Videos"); break;
     case PV_EXTRAS: draw_extras(&img); break;
     case PV_SETTINGS: draw_settings(&img); break;
     case PV_SHUFFLE: draw_shuffle(&img); break;

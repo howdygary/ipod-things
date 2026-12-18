@@ -98,6 +98,12 @@ int   fw_pool_copy(void *pool, int index, void *buf, int *len, int max);   /* 0x
 #define FW_LIBRARY_DB      0xcf8u
 #define FW_LIBRARY_ALBUMS  0xc60u                             /* album pool indexes in Albums-list order */
 #define FW_LIBRARY_ALBUM_COUNT 0xc6cu
+/* Apple's photo library, which the library loader 0xb4a64 loads from Photos\Photo Database at the start
+ * (0xa2458, kind 0, at 0xb4b38), or 0 without one (the same name and value as GaryOS's photo sync in
+ * ipod-video-sync/fw13.h; see its PHOTOS.md). */
+#ifndef FW_LIB_PHOTO
+#define FW_LIB_PHOTO       0xd0cu
+#endif
 #define FW_DB_TRACK_COUNT  0x1cu
 #define FW_DB_TRACKS       0x20u                              /* first track; track + 4 the next */
 #define FW_DB_TITLE_POOL   0xb4u
