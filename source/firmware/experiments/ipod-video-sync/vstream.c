@@ -14,8 +14,9 @@
  * and errors are libsync's; host/host_stream.c checks its databases against ls_sync's byte for
  * byte. Sort orders are computed once (libsync sorts each index three times).
  * Not covered (ls_sync_stream() refuses them, leaving the database as it is; ls_sync() handles
- * them): full mode, signed databases (hash58), .m3u playlists and TV episodes. The Video sync
- * has none of them. */
+ * them): full mode, signed databases (hash58) and TV episodes. The Video sync has none of them.
+ * .m3u playlists are: their lines are matched by a hash of each track's location key instead of
+ * the key (st_pl_resolve), and each playlist is written after the master as libsync writes it. */
 
 #define ST_RD     (64u * 1024u)       /* read window of the old database and the spill file */
 #define ST_SPILL  "/iPod_Control/iTunes/iTunesDB.spill"
@@ -92,6 +93,8 @@ static uint32_t *st_order[10];              /* sort orders, computed once */
 static int (*st_unchanged)(void);
 /* Set by the device build: the write pass's progress, every 256 tracks. */
 static void (*st_tick)(uint32_t done, uint32_t total);
+/* Set by the device build: a file the update could not read ("/Music/a/b.mp3"), for its report. */
+static void (*st_skip)(const char *path);
 
 static int st_is_master(const uint8_t *pl) { return pl[20] == 1; }
 
@@ -248,7 +251,8 @@ static int st_parse(void)
             q += l;
         }
     }
-    /* pl_check() with no .m3u files: a playlist of ours left from a sync with them changes */
+    /* pl_check(): our playlists (PL_TAG ids) against the .m3u files pl_scan() found; one of ours
+       without its file, or a file without its playlist (or with another time), changes */
     for (int s = 0; s < NS; s++) {
         uint32_t bl = S[s].bl, n, q;
         if (S[s].type != 3 || bl < 12) continue;
@@ -259,10 +263,17 @@ static int st_parse(void)
             if (!(p = st_at(&st_db, S_off[s] + q, 0x28))) return fail("can't read iTunesDB");
             l = g32(p + 8);
             if (l < 0x28 || l > bl - q) break;
-            if (p[20] != 1 && p[0x1c + 7] == PL_TAG) st_pl_changed = 1;
+            if (p[20] != 1 && p[0x1c + 7] == PL_TAG) {
+                uint64_t id = g64(p + 0x1c);
+                int found = 0;
+                for (int i = 0; i < NPL; i++)
+                    if (PL[i].id == id) { found = 1; if (g32(p + 0x18) == mac_time(PL[i].mtime)) PL[i].seen = 1; }
+                if (!found) st_pl_changed = 1;
+            }
             q += l;
         }
     }
+    for (int i = 0; i < NPL; i++) if (!PL[i].seen) st_pl_changed = 1;
     return 0;
 }
 
@@ -732,6 +743,92 @@ static int st_put_master(uint32_t pl, uint32_t pll, uint32_t *ix)
     return 0;
 }
 
+/* put_playlist() with the master (mpl, mpll, as st_put_master's) read from the old file: one of
+ * our playlists from an .m3u file, its items made from the master's first one. */
+static int st_put_playlist(uint32_t mpl, uint32_t mpll, const struct plf *pl)
+{
+    const uint8_t *p;
+    uint32_t hl, nmh, nit, o, i, start = ON, n16, npl_mhod = 1, tl = 0, toff = 0;
+    int nameln = pl->nameln > 255 ? 255 : pl->nameln;
+    uint8_t *tmpl = NULL, *buf;
+    size_t tsave = t_used;
+    if (!(p = st_at(&st_db, mpl, 0x28 <= mpll ? 0x28 : 0x14))) return fail("can't read iTunesDB");
+    hl = g32(p + 4); nmh = g32(p + 12); nit = g32(p + 16);
+    if (hl < 0x28 || hl > mpll) return fail("master playlist bad");
+    if (o_mode == O_MEASURE) {
+        oput(NULL, hl);
+    } else {
+        uint8_t hbuf[0x28];
+        LS_MEMCPY(hbuf, p, 0x28);
+        hbuf[0x14] = 0; p32(hbuf + 0x0c, 1); p32(hbuf + 0x10, pl->ntix); p32(hbuf + 0x18, mac_time(pl->mtime));
+        p32(hbuf + 0x1c, (uint32_t)pl->id); p32(hbuf + 0x20, (uint32_t)(pl->id >> 32));
+        oput(hbuf, 0x28);
+        st_copy(&st_db, mpl + 0x28, hl - 0x28);
+    }
+    n16 = u8to16((const uint8_t *)pl->name, nameln, NULL, 0);
+    if (o_mode == O_MEASURE) {
+        oput(NULL, 40 + n16);
+    } else {
+        TNEW(buf, 40 + n16 + 8);
+        put_mhod(buf, 1, (const uint8_t *)pl->name, nameln, 0);
+        oput(buf, 40 + n16);
+        t_used = tsave;
+    }
+    o = hl;
+    for (i = 0; i < nmh; i++) {
+        uint32_t l;
+        if (o + 16 > mpll || !(p = st_at(&st_db, mpl + o, 16)) || (l = g32(p + 8)) < 16 || l > mpll - o)
+            return fail("master playlist bad");
+        if (g32(p + 12) == 100 || g32(p + 12) == 102) {
+            st_copy(&st_db, mpl + o, l);
+            npl_mhod++;
+        }
+        o += l;
+    }
+    for (i = 0; i < nit; i++) {
+        uint32_t l;
+        if (o + 28 > mpll || !(p = st_at(&st_db, mpl + o, 28)) || (l = g32(p + 8)) < 28 || l > mpll - o)
+            return fail("playlist item bad");
+        if (!toff) { toff = mpl + o; tl = l; }
+        o += l;
+    }
+    if (toff && tl > ST_RD) return fail("playlist item too large");   /* as st_put_master */
+    if (toff) {
+        if (!(p = st_at(&st_db, toff, tl))) return fail("can't read iTunesDB");
+        TNEW(tmpl, tl);
+        LS_MEMCPY(tmpl, p, tl);
+    }
+    if (!tmpl || tl < 0x34 || g32(tmpl + 4) + 28 > tl) {
+        TNEW(tmpl, 0x78);
+        LS_MEMSET(tmpl, 0, 0x78);
+        LS_MEMCPY(tmpl, "mhip", 4);
+        p32(tmpl + 4, 0x4c); p32(tmpl + 8, 0x78); p32(tmpl + 12, 1);
+        p32(tmpl + 0x1c, mac_time(OP->now));
+        LS_MEMCPY(tmpl + 0x4c, "mhod", 4);
+        p32(tmpl + 0x50, 0x18); p32(tmpl + 0x54, 0x2c); p32(tmpl + 0x58, 100);
+        tl = 0x78;
+    }
+    TNEW(buf, tl);
+    for (int k = 0; k < pl->ntix; k++) {
+        uint32_t gid = ++next_item;
+        const struct st_trk *t = &ST[pl->tix[k]];
+        if (o_mode == O_MEASURE) {
+            oput(NULL, tl);
+            continue;
+        }
+        LS_MEMCPY(buf, tmpl, tl);
+        p32(buf + 0x14, gid);
+        p32(buf + 0x18, t->id);
+        LS_MEMCPY(buf + 0x2c, t->dbid, 8);
+        p32(buf + g32(buf + 4) + 24, gid);
+        oput(buf, tl);
+    }
+    ofix32(start + 8, ON - start);
+    ofix32(start + 12, npl_mhod);
+    t_used = tsave;
+    return 0;
+}
+
 /* One track of the new list. */
 static void st_put_track(const struct st_trk *t)
 {
@@ -795,7 +892,7 @@ static int st_emit(uint32_t *ix, const uint8_t *al_used)
             ofix32(lstart + 8, n);
         } else if (S[s].type == 2 || S[s].type == 3) {
             const uint8_t *p;
-            uint32_t hl, n, o, kept = 0, lstart = ON, bl = S[s].bl, b = S_off[s];
+            uint32_t hl, n, o, kept = 0, lstart = ON, bl = S[s].bl, b = S_off[s], moff = 0, mlen = 0;
             if (bl < 12 || !(p = st_at(&st_db, b, 12))) return fail("playlist list bad");
             hl = g32(p + 4); n = g32(p + 8); o = hl;
             if (hl > bl) return fail("playlist list bad");
@@ -807,11 +904,17 @@ static int st_emit(uint32_t *ix, const uint8_t *al_used)
                 if (o + 24 > bl || !(p = st_at(&st_db, b + o, o + 0x28 <= bl ? 0x28 : 24)) || (l = g32(p + 8)) < 24 || l > bl - o)
                     return fail("playlist bad");
                 LS_MEMCPY(pl, p, o + 0x28 <= bl ? 0x28 : 24);
-                if (st_is_master(pl)) { if (st_put_master(b + o, l, ix) < 0) return -1; kept++; }
-                else if (l >= 0x28 && pl[0x1c + 7] == PL_TAG) { /* ours from last time: no .m3u now */ }
+                if (st_is_master(pl)) {
+                    if (st_put_master(b + o, l, ix) < 0) return -1;
+                    moff = b + o; mlen = l;
+                    kept++;
+                }
+                else if (l >= 0x28 && pl[0x1c + 7] == PL_TAG) { /* ours from last time: rebuilt below */ }
                 else { st_copy(&st_db, b + o, l); kept++; }
                 o += l;
             }
+            if (moff)
+                for (int i = 0; i < NPL; i++) { if (st_put_playlist(moff, mlen, &PL[i]) < 0) return -1; kept++; }
             ofix32(lstart + 8, kept);
         } else {
             st_copy(&st_db, S_off[s], S[s].bl);
@@ -849,6 +952,134 @@ static void st_close_rd(struct st_rd *r)
 {
     if (r->fd >= 0) ls_close(r->fd);
     r->fd = -1;
+}
+
+/* ---- playlists: pl_resolve() with the tracks on the drive ----
+ * libsync keeps every track's location key to match the .m3u lines against; here each track keeps
+ * a 64-bit hash of its key (8 bytes a track), read from its location record in the old file or the
+ * spill file, and a line matches the first track (in id order) whose hash equals its key's. Keys
+ * that differ with equal hashes are the only way the two could part (about 1 in 10^10 at 30,000
+ * tracks). */
+static uint64_t st_khash(const uint16_t *k, int n)
+{
+    uint64_t h = 14695981039346656037ULL;
+    for (int i = 0; i < n; i++) { h ^= k[i]; h *= 1099511628211ULL; }
+    return h;
+}
+
+/* mhod_find(.., 2, ..) over a track's mhods (ml bytes of the file at off): 1 with the location's
+ * key hash in *h, 0 none (or too long to match a line), -1 a read error. kb holds kcap units. */
+static int st_loc_hash(struct st_rd *rd, uint32_t off, uint32_t ml, uint16_t *kb, uint32_t kcap, uint64_t *h)
+{
+    uint32_t o = 0;
+    while (o + 40 <= ml) {
+        const uint8_t *p = st_at(rd, off + o, 40);
+        uint32_t l, sl;
+        if (!p) return -1;
+        l = g32(p + 8);
+        if (l < 24 || o + l > ml) break;
+        if (g32(p + 12) == 2) {
+            sl = g32(p + 28);
+            if (l < 40 || 40 + sl > l) break;
+            if (sl / 2 > kcap) return 0;              /* longer than any line's key */
+            if (!sl) { *h = st_khash(kb, 0); return 1; }
+            if (!(p = st_at(rd, off + o + 40, sl))) return -1;
+            *h = st_khash(kb, loc_key(p, sl, kb));
+            return 1;
+        }
+        o += l;
+    }
+    return 0;
+}
+
+static int st_pl_resolve(const char *spill)
+{
+    uint32_t cap = 64, mask, *tab;
+    uint64_t *hk;
+    uint16_t *kb, *tix_tmp;
+    uint8_t *u16, *buf;
+    char *path;
+    size_t tsave = t_used;
+    if (!NPL) return 0;
+    while (cap < 2 * (uint32_t)NT + 2) cap <<= 1;
+    mask = cap - 1;
+    TNEW(tab, cap * sizeof *tab);
+    TNEW(hk, ((size_t)NT + 1) * sizeof *hk);
+    TNEW(kb, 4 * PATHMAX);
+    for (uint32_t j = 0; j < cap; j++) tab[j] = 0xffffffffu;
+    st_db.fd = st_sp.fd = -1;
+    TNEW(st_db.buf, ST_RD);
+    TNEW(st_sp.buf, ST_RD);
+    if (st_open_rd(&st_db, OP->db_in ? OP->db_in : dbp) < 0) { t_used = tsave; return fail("can't reopen iTunesDB"); }
+    if (st_spill_len && st_open_rd(&st_sp, spill) < 0) { st_close_rd(&st_db); t_used = tsave; return fail("can't read the spill file"); }
+    for (int t = 0; t < NT; t++) {
+        int k;
+        if (ST[t].old >= 0) {
+            const struct st_old *so = &SO[ST[t].old];
+            k = st_loc_hash(&st_db, so->off + so->hl, so->ml, kb, 2 * PATHMAX, &hk[t]);
+        } else {
+            const uint8_t *e = ST[t].len >= 12 ? st_at(&st_sp, ST[t].off, 12) : NULL;
+            uint32_t hl = e ? g32(e + 4) : 0;
+            k = !e ? -1 : hl > ST[t].len ? 0 : st_loc_hash(&st_sp, ST[t].off + hl, ST[t].len - hl, kb, 2 * PATHMAX, &hk[t]);
+        }
+        if (k < 0) {
+            st_close_rd(&st_db); st_close_rd(&st_sp);
+            t_used = tsave;
+            return fail("can't read iTunesDB");
+        }
+        if (!k) continue;
+        for (uint32_t h = (uint32_t)hk[t] & mask; ; h = (h + 1) & mask)
+            if (tab[h] == 0xffffffffu) { tab[h] = (uint32_t)t; break; }
+    }
+    st_close_rd(&st_db);
+    st_close_rd(&st_sp);
+    /* the lines, as pl_resolve() reads them (its line buffer in the scratch, not on the stack) */
+    TNEW(u16, 4 * PATHMAX); TNEW(buf, PLBUF); TNEW(path, PATHMAX);
+    TNEW(tix_tmp, 4096 * sizeof *tix_tmp);
+    for (int i = 0; i < NPL; i++) {
+        char *line;
+        long n, p;
+        int fd;
+        PL[i].tix = 0; PL[i].ntix = 0;
+        LS_SNPRINTF(g_path, sizeof g_path, "%s%s", OP->root, PL[i].path);
+        if ((fd = ls_open_r(g_path)) < 0) continue;
+        n = ls_read(fd, buf, PLBUF - 1); ls_close(fd);
+        if (n <= 0) continue;
+        buf[n] = 0;
+        p = 0;
+        if (n >= 3 && buf[0] == 0xef && buf[1] == 0xbb && buf[2] == 0xbf) p = 3;
+        while (p < n) {
+            long e = p, q;
+            int len = 0, kn;
+            uint64_t h;
+            while (e < n && buf[e] != '\n') e++;
+            line = (char *)buf + p; q = e;
+            while (q > p && (buf[q - 1] == '\r' || buf[q - 1] == ' ')) q--;
+            if (q > p && line[0] == '#') {
+                if (q - p > 10 && !LS_MEMCMP(line, "#PLAYLIST:", 10)) {
+                    char *nm = amem(q - p - 10 + 1);
+                    if (nm) { LS_MEMCPY(nm, line + 10, q - p - 10); nm[q - p - 10] = 0; PL[i].name = nm; PL[i].nameln = (int)(q - p - 10); }
+                }
+                p = e + 1; continue;
+            }
+            if (q == p) { p = e + 1; continue; }
+            if (q - p >= 7 && !LS_MEMCMP(line, "/<HDD0>", 7)) { line += 7; }
+            if (line[0] != '/' && line[0] != '\\') { LS_MEMCPY(path, "/Music/", 7); len = 7; }
+            for (long k = 0; line + k < (char *)buf + q && len < PATHMAX - 1; k++) path[len++] = line[k] == '\\' ? '/' : line[k];
+            path[len] = 0;
+            kn = loc_key(u16, u8to16((const uint8_t *)path, len, u16, 1), kb);
+            h = st_khash(kb, kn);
+            for (uint32_t j = (uint32_t)h & mask; tab[j] != 0xffffffffu; j = (j + 1) & mask)
+                if (hk[tab[j]] == h) { if (PL[i].ntix < 4096) tix_tmp[PL[i].ntix++] = (uint16_t)tab[j]; break; }
+            p = e + 1;
+        }
+        if (PL[i].ntix > 0) {
+            NEW(PL[i].tix, (size_t)PL[i].ntix * sizeof *PL[i].tix);
+            LS_MEMCPY(PL[i].tix, tix_tmp, (size_t)PL[i].ntix * sizeof *PL[i].tix);
+        }
+    }
+    t_used = tsave;
+    return 0;
 }
 
 /* build_db() from the files. */
@@ -1007,6 +1238,9 @@ static int st_sync(const struct ls_opts *o, struct ls_result *r, const char *spi
             return fail("TV Shows need ls_sync");
         }
         r->videos = 0;
+        /* the playlists before the unchanged check too: a device build's fingerprint of the
+           listing then covers /Playlists, so a changed .m3u alone is not taken for no change */
+        if (pl_scan() < 0) return -1;
         t_used = tsave_scan;
         DE = 0;
         if (compact_files() < 0) return -1;
@@ -1034,8 +1268,6 @@ static int st_sync(const struct ls_opts *o, struct ls_result *r, const char *spi
         return -1;
     }
     if (load_albums() < 0) return -1;
-    if (pl_scan() < 0) return -1;
-    if (NPL) return fail("playlists need ls_sync");
     if (st_match_files() < 0) return -1;
     t_used = tsave0;
     TNEW(st_db.buf, ST_RD);
@@ -1127,6 +1359,7 @@ static int st_sync(const struct ls_opts *o, struct ls_result *r, const char *spi
         if (!rc) {
             /* not readable now: an entry it already had stays as it was */
             r->skipped++;
+            if (st_skip) st_skip(F[f].path);
             if (so) { st_from_old(&ST[NT++], oi, 0); r->kept++; }
             continue;
         }
@@ -1147,6 +1380,7 @@ static int st_sync(const struct ls_opts *o, struct ls_result *r, const char *spi
         return 0;   /* only unreadable files differed: nothing to write */
     if (unordered) r->reordered = 1;
     ls_qsort(ST, NT, sizeof *ST, st_trk_cmp);
+    if (st_pl_resolve(spill) < 0) return -1;
     r->playlists = NPL;
     ls_status("Writing iTunesDB");
     out_path = o->dry ? NULL : (o->db_out ? o->db_out : tmp);

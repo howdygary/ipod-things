@@ -118,21 +118,40 @@ static int vs_ends_ci(const char *s, const char *ext)
     return 1;
 }
 
-/* Folder entries the Video sync leaves out: FLAC (the Video does not play it), and the folders of
- * the Classic features not taken over yet (TV episodes, .m3u playlists). */
+/* Folder entries the Video sync leaves out: FLAC (the Video does not play it), and the folder of
+ * the Classic feature not taken over yet (TV episodes). */
 static int vs_hidden_file(const char *name)
 {
     return vs_ends_ci(name, ".flac");
 }
 static int vs_hidden_folder(const char *path)
 {
-    static const char *const skip[2] = { "/TV Shows", "/Playlists" };
-    int k, i;
-    for (k = 0; k < 2; k++) {
-        for (i = 0; skip[k][i] && path[i] == skip[k][i]; i++) {}
-        if (!skip[k][i] && !path[i]) return 1;
-    }
+    static const char skip[] = "/TV Shows";
+    int i;
+    for (i = 0; skip[i] && path[i] == skip[i]; i++) {}
+    return !skip[i] && !path[i];
+}
+
+/* Audio files the iPod cannot play that libsync passes over without a word (it lists only the
+ * formats it reads), counted for the sync report. */
+static int vs_unplayable_audio(const char *name)
+{
+    static const char *const ext[] = { ".ogg", ".oga", ".opus", ".wma", ".ape", ".wv", ".dsf", ".dff",
+                                       ".aac", ".ac3", ".mka", ".mpc", ".tak", ".tta" };
+    unsigned k;
+    for (k = 0; k < sizeof ext / sizeof ext[0]; k++)
+        if (vs_ends_ci(name, ext[k])) return 1;
     return 0;
+}
+
+/* A path in the Music folder ("/Music" or under it), whose listings the report counts. */
+static int vs_in_music(const char *path)
+{
+    static const char m[] = "/Music";
+    int i;
+    for (i = 0; m[i]; i++)
+        if (path[i] != m[i]) return 0;
+    return !path[i] || path[i] == '/';
 }
 
 /* FAT date and time to seconds since 1970 (foldersync sync_bridge.c fs_dos_mktime). */

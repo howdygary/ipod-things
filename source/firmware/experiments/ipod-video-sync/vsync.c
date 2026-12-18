@@ -21,6 +21,7 @@
 
 #include "fw13.h"
 #include "vart.h"
+#include "vsync_report.h"
 #include "vsync_screen.h"
 #include "vsync_seed.h"
 #include "vsync_util.h"
@@ -74,11 +75,17 @@ struct vs_diag {
     uint32_t art_heap_before, art_heap_after;   /* Apple's free heap around the last of them */
     uint32_t art_reload_usec;            /* and its time: what Apple's load of this ArtworkDB costs at every start */
     struct art_result art;
+    /* the sync report (vsync_report.h) of the last run */
+    int32_t report_rc;                   /* 0 rewritten in place, 1 created, 2 unchanged, 3 none this run,
+                                            -1 write failed, -2 no memory */
+    uint32_t report_len;
+    uint32_t flacs_left, others_left;    /* audio files in Music the iPod cannot play, left out */
+    uint32_t notices;                    /* notices shown, all runs */
 };
 enum { VS_T_SYNC = 0, VS_T_VOLUME = 1, VS_T_LISTING = 2 };
 struct vs_diag vs_diag = { 0x47445356u, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, { 0 }, 0, 0, { 0 }, { 0 },
                            0, 0, 0, 0, 0, 0, { 0 }, 0, 0, 0, 0, 0, 0, { 0 }, { 0 }, 0, 0, 0, 0, { 0 }, 0, 0,
-                           1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 } };
+                           1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, 3, 0, 0, 0, 0 };
 enum { E_OPEN, E_OPEN_RW, E_CREATE, E_WRITE, E_DELETE, E_RENAME, E_FIND, E_MKDIR };
 
 static char *vs_strcpy(char *d, const char *s)
@@ -675,11 +682,40 @@ int art_mkdir(const char *path)
 
 static void vs_folder_listed(void);
 struct vs_dent { char *name; uint32_t size, mtime; int dir; };
-struct vs_dir { struct vs_dent *e; int n, cap, i; };
+struct vs_dir {
+    struct vs_dent *e;
+    int n, cap, i;
+    uint32_t flacs, others;    /* audio files the iPod cannot play: left out, passed over */
+    int music, read;           /* a Music folder; listed by a reader (not just opened to test) */
+};
 
-/* The listing's fingerprint (FNV-1a, 64 bits): every folder libsync lists and every entry in it,
- * in the order the drive gives them. A file added, removed, renamed, moved, rewritten or touched
- * changes it. */
+/* For the run's report (vsync_report.h): what the Music listing left out, counted once per folder
+ * read, and the first files the update could not read. */
+static struct {
+    uint32_t flacs, others;
+    int names;
+    char name[VS_REPORT_NAMES][VS_REPORT_NAME];
+} vs_left;
+
+static void vs_skipped(const char *path)
+{
+    char *d;
+    size_t n = strlen(path);
+    if (vs_left.names >= VS_REPORT_NAMES) return;
+    d = vs_left.name[vs_left.names++];
+    if (n > VS_REPORT_NAME - 1) {               /* the end of the path says the most */
+        memcpy(d, "...", 3);
+        d += 3;
+        path += n - (VS_REPORT_NAME - 4);
+        n = VS_REPORT_NAME - 4;
+    }
+    memcpy(d, path, n);
+    d[n] = 0;
+}
+
+/* The listing's fingerprint (FNV-1a, 64 bits): every folder libsync lists and every entry in it
+ * (the FLAC files it leaves out too), in the order the drive gives them. A file added, removed,
+ * renamed, moved, rewritten or touched changes it. */
 static struct { uint64_t h; uint32_t n; } vs_fp;
 static void vs_fp_add(const char *s, uint32_t len, uint32_t size, uint32_t mtime, int kind)
 {
@@ -698,6 +734,10 @@ void ls_closedir(void *v)
 {
     struct vs_dir *d = v;
     int i;
+    if (d->music && d->read) {
+        vs_left.flacs += d->flacs;
+        vs_left.others += d->others;
+    }
     for (i = 0; i < d->n; i++) fw_free(d->e[i].name);
     if (d->e) fw_free(d->e);
     fw_free(d);
@@ -714,6 +754,7 @@ void *ls_opendir(const char *path)
     n = (int)strlen(pat);
     if (!(d = fw_malloc(sizeof *d))) return NULL;
     memset(d, 0, sizeof *d);
+    d->music = vs_in_music(path);
     if (vs_dc.on && (c = vs_dc_find(pat, (uint32_t)n)) && (k = find_begin_at(&f, c->cluster, pat, (uint32_t)n)) >= 0)
         vs_diag.dc_by_cluster++;
     if (k < 0) {
@@ -735,9 +776,16 @@ void *ls_opendir(const char *path)
         uint8_t attr = f.rec[FW_FIND_ATTR];
         size_t len = strlen(nm);
         char *copy;
-        if ((attr & 0x08u) || (nm[0] == '.' && (!nm[1] || (nm[1] == '.' && !nm[2]))) ||
-            (!(attr & 0x10u) && vs_hidden_file(nm)))
+        if ((attr & 0x08u) || (nm[0] == '.' && (!nm[1] || (nm[1] == '.' && !nm[2]))))
             continue;
+        if (!(attr & 0x10u) && vs_hidden_file(nm)) {
+            /* left out, but in the fingerprint: FLAC files copied alone still make a run (and a report) */
+            d->flacs++;
+            vs_fp_add(nm, (uint32_t)len, rd32(f.rec + FW_FIND_SIZE),
+                      vs_dos_time(rd16(f.rec + FW_FIND_DATE), rd16(f.rec + FW_FIND_TIME)), 3);
+            continue;
+        }
+        if (!(attr & 0x10u) && vs_unplayable_audio(nm)) d->others++;
         if (d->n == d->cap) {
             int ncap = d->cap * 2 + 32;
             struct vs_dent *ne = fw_malloc((uint32_t)(sizeof *ne * (size_t)ncap));
@@ -767,6 +815,7 @@ void *ls_opendir(const char *path)
 int ls_readdir(void *v, struct ls_dirent *e)
 {
     struct vs_dir *d = v;
+    d->read = 1;
     if (d->i >= d->n) return 0;
     e->name = d->e[d->i].name;
     e->is_dir = d->e[d->i].dir;
@@ -1109,6 +1158,72 @@ static void vs_art_run(int db_changed)
     vs_diag.art_usec = FW_USEC - t0;
 }
 
+/* ---- the report and the notice ----
+ * A run that reached the Music folder and found changes or a problem leaves "GaryOS Sync
+ * Report.txt" at the top of the drive (vsync_report.h). It is written before the check file is
+ * saved, so writing it never counts as a change, and the same text is not written again. When
+ * songs were left out or the library could not be updated, the screen says so for 4 s. */
+#define VS_NOTICE_USEC 4000000u
+
+static void vs_report_write(const struct vs_report *rep)
+{
+    char *buf = fw_malloc(2u * VS_REPORT_MAX), *old;
+    uint32_t n;
+    int fd, same = 0;
+    if (!buf) {
+        vs_diag.report_rc = -2;
+        return;
+    }
+    old = buf + VS_REPORT_MAX;
+    n = vs_report_text(buf, VS_REPORT_MAX, rep);
+    if ((fd = ls_open_r(VS_REPORT_FILE)) >= 0) {
+        same = ls_fsize(fd) == (long)n && ls_read(fd, old, (long)n) == (long)n && !memcmp(old, buf, n);
+        ls_close(fd);
+    }
+    vs_diag.report_len = n;
+    vs_diag.report_rc = same ? 2 : vs_write_inplace(VS_REPORT_FILE, buf, (long)n);
+    fw_free(buf);
+}
+
+static void vs_notice(const struct vs_report *rep)
+{
+    char lines[3][VS_NOTICE_LINE];
+    const char *const l[3] = { lines[0], lines[1], lines[2] };
+    uint8_t *srv;
+    uint16_t *fb;
+    int layer;
+    uint32_t t0 = FW_USEC;
+    if (!vs_report_notice(rep, lines)) return;
+    while (!vs_screen(&srv, &fb, &layer))            /* the display may be presenting a frame */
+        if (FW_USEC - t0 > 500000u) return;
+    if (!vs_ui.shown) {
+        vs_ui.shown = 1;
+        if ((vs_ui.saved = fw_malloc(VS_W * VS_H * 2u))) memcpy(vs_ui.saved, fb, VS_W * VS_H * 2u);
+    }
+    vs_draw_notice(fb, VS_NOTICE_TITLE, l, VS_NOTICE_HINT);
+    vs_present(srv, layer);
+    vs_diag.notices++;
+    for (t0 = FW_USEC; FW_USEC - t0 < VS_NOTICE_USEC;) {}
+}
+
+static void vs_report_run(int outcome, int db_code, const struct ls_result *r)
+{
+    struct vs_report rep;
+    int i;
+    memset(&rep, 0, sizeof rep);
+    rep.outcome = outcome;
+    rep.db_code = db_code;
+    rep.r = r;
+    rep.art_rc = vs_diag.art_rc;
+    rep.art = &vs_diag.art;
+    rep.flacs = vs_diag.flacs_left = vs_left.flacs;
+    rep.others = vs_diag.others_left = vs_left.others;
+    rep.names = vs_left.names;
+    for (i = 0; i < vs_left.names; i++) rep.name[i] = vs_left.name[i];
+    vs_report_write(&rep);
+    vs_notice(&rep);
+}
+
 static void vs_sync_run(int usb, int art_current)
 {
     static struct ls_opts o;
@@ -1124,6 +1239,8 @@ static void vs_sync_run(int usb, int art_current)
     vs_diag.dc_path[0] = 0;
     vs_diag.trigger = VS_T_SYNC;
     vs_diag.usb = (uint32_t)usb;
+    vs_diag.report_rc = 3;
+    memset(&vs_left, 0, sizeof vs_left);
     {
         uint8_t *srv = (FW_DISP_GUARD & 1u) ? FW_DISP_SERVER : NULL;
         vs_diag.disp_server = (uint32_t)(uintptr_t)srv;
@@ -1139,6 +1256,11 @@ static void vs_sync_run(int usb, int art_current)
     vs_diag.seed_rc = k = vs_database(music, t0 ^ mtime, &size, &mtime);
     if (!music || k < 0) {
         vs_diag.rc = !music ? 1 : 3;
+        if (music) {
+            vs_progress_begin();
+            vs_report_run(VS_OUT_DATABASE, k, NULL);
+            vs_progress_end();
+        }
         return;
     }
     vs_db_size = size;
@@ -1167,12 +1289,16 @@ static void vs_sync_run(int usb, int art_current)
     }
     if (!(mem = vs_scratch(&memsz))) {
         vs_diag.rc = 2;
+        vs_progress_begin();
+        vs_report_run(VS_OUT_NO_MEMORY, 0, NULL);
+        vs_progress_end();
         return;
     }
     vs_diag.mem_base = (uint32_t)(uintptr_t)mem;
     vs_dc.on = vs_dc.have_vol;
     st_unchanged = vs_listing_unchanged;
     st_tick = vs_write_tick;
+    st_skip = vs_skipped;
     vs_progress_begin();
     vs_ui.t0 = t0;
     memset(&o, 0, sizeof o);
@@ -1187,6 +1313,7 @@ static void vs_sync_run(int usb, int art_current)
             o.seed[i] = (uint8_t)((salt + (uint32_t)k * 0x9e3779b9u) >> (8 * (i & 3))) ^ (uint8_t)(i * 0x3d + 0x11);
         vs_fp.h = 0xcbf29ce484222325ull;
         vs_fp.n = 0;
+        memset(&vs_left, 0, sizeof vs_left);
         art_begin();                                /* the album folders, as the listing meets them */
         o.album_cb = art_album;
         rc = ls_sync_stream(&o, mem, memsz, &r);
@@ -1198,6 +1325,8 @@ static void vs_sync_run(int usb, int art_current)
     if (rc >= 0) vs_art_run(r.wrote);
     art_end();
     vs_dc_end();
+    if (rc < 0 || vs_diag.trigger != VS_T_LISTING)   /* an unchanged listing: the last report stands */
+        vs_report_run(rc < 0 ? VS_OUT_FAILED : VS_OUT_SYNCED, 0, &r);
     if (rc >= 0) vs_check_save();
     vs_progress_end();
     vs_diag.rc = rc < 0 ? -1 : 0;

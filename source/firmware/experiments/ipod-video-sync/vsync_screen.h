@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* The progress screen of the iPod Video music sync: "Updating Library" with what it is doing and a
- * bar, drawn with this experiment's own 5 x 9 font (this file's glyphs; 2 rows for descenders) into
+ * bar, and the notice after a sync that left songs out or could not update the library (its lines
+ * from vsync_report.h), drawn with this experiment's own 5 x 9 font (this file's glyphs; 2 rows
+ * for descenders) into
  * the CPU framebuffer of the display's layer 0 (RGB565, 320 x 240) and shown with the firmware's
  * bind, update and flush, as its full update 0x169718 does. Pure drawing here (host-testable);
  * vsync.c does the showing. */
@@ -16,7 +18,7 @@
 #define VS_BLUE  0x2b9fu
 
 /* 9 rows of 5 bits per glyph (7 above the baseline, 2 for descenders), the leftmost pixel in bit 4. */
-static const char vs_chars[] = "0123456789ULCASabcdefghiklmnoprstuvwy ,.";
+static const char vs_chars[] = "0123456789ULCASabcdefghiklmnoprstuvwy ,.MNTFPGOR";
 static const uint8_t vs_glyphs[][9] = {
     { 14, 17, 19, 21, 25, 17, 14 }, { 4, 12, 4, 4, 4, 4, 14 }, { 14, 17, 1, 2, 4, 8, 31 },
     { 31, 2, 4, 2, 1, 17, 14 }, { 2, 6, 10, 18, 31, 2, 2 }, { 31, 16, 30, 1, 1, 17, 14 },
@@ -52,6 +54,14 @@ static const uint8_t vs_glyphs[][9] = {
     { 0, 0, 0, 0, 0, 0, 0 },            /* space */
     { 0, 0, 0, 0, 0, 12, 12, 4, 8 },    /* , */
     { 0, 0, 0, 0, 0, 12, 12 },          /* . */
+    { 17, 27, 21, 21, 17, 17, 17 },     /* M */
+    { 17, 17, 25, 21, 19, 17, 17 },     /* N */
+    { 31, 4, 4, 4, 4, 4, 4 },           /* T */
+    { 31, 16, 16, 30, 16, 16, 16 },     /* F */
+    { 30, 17, 17, 30, 16, 16, 16 },     /* P */
+    { 14, 17, 16, 23, 17, 17, 15 },     /* G */
+    { 14, 17, 17, 17, 17, 17, 14 },     /* O */
+    { 30, 17, 17, 30, 20, 18, 17 },     /* R */
 };
 
 static void vs_fill(uint16_t *fb, int x0, int y0, int w, int h, uint16_t c)
@@ -120,5 +130,21 @@ static void vs_draw_progress(uint16_t *fb, const char *doing, uint32_t num, uint
         *p = 0;
         vs_text_centred(fb, 150, 2, VS_GREY, line);
     }
+}
+
+/* A notice in place of the progress screen: the title, up to three lines (NULL or empty ones
+ * skipped) and a grey hint at the bottom. A line too wide at twice the font's size is drawn at
+ * its own size. */
+static void vs_draw_notice(uint16_t *fb, const char *title, const char *const lines[3], const char *hint)
+{
+    int k, y = 100;
+    vs_fill(fb, 0, 0, VS_W, VS_H, VS_WHITE);
+    vs_text_centred(fb, 46, 3, VS_BLACK, title);
+    for (k = 0; k < 3; k++) {
+        if (!lines[k] || !lines[k][0]) continue;
+        vs_text_centred(fb, y, vs_text_width(lines[k], 2) <= VS_W - 8 ? 2 : 1, VS_BLACK, lines[k]);
+        y += 28;
+    }
+    vs_text_centred(fb, 196, 2, VS_GREY, hint);
 }
 #endif

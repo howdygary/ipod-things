@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "foldersync/libsync.h"
+#include "vsync_report.h"
 #include "vsync_screen.h"
 #include "vsync_seed.h"
 #include "vsync_util.h"
@@ -174,8 +175,12 @@ static void test_paths_and_policy(void)
 
     assert(vs_hidden_file("01 Song.FLAC") && vs_hidden_file("x.flac"));
     assert(!vs_hidden_file("x.mp3") && !vs_hidden_file("flac") && !vs_hidden_file("x.m4a"));
-    assert(vs_hidden_folder("/TV Shows") && vs_hidden_folder("/Playlists"));
-    assert(!vs_hidden_folder("/TV Shows/x") && !vs_hidden_folder("/Music") && !vs_hidden_folder("/Playlist"));
+    assert(vs_hidden_folder("/TV Shows") && !vs_hidden_folder("/Playlists"));
+    assert(!vs_hidden_folder("/TV Shows/x") && !vs_hidden_folder("/Music") && !vs_hidden_folder("/TV Show"));
+    assert(vs_unplayable_audio("a.OGG") && vs_unplayable_audio("b.opus") && vs_unplayable_audio("c.wma"));
+    assert(!vs_unplayable_audio("a.mp3") && !vs_unplayable_audio("b.m4a") && !vs_unplayable_audio("cover.jpg") &&
+           !vs_unplayable_audio("x.flac") && !vs_unplayable_audio("ogg"));
+    assert(vs_in_music("/Music") && vs_in_music("/Music/a/b") && !vs_in_music("/Musical") && !vs_in_music("/TV Shows"));
 
     /* 2007-06-15 12:34:56 */
     assert(vs_dos_time((uint16_t)((27 << 9) | (6 << 5) | 15), (uint16_t)((12 << 11) | (34 << 5) | 28)) == 1181910896u);
@@ -314,6 +319,138 @@ static void test_screen(void)
     printf("PASS progress screen\n");
 }
 
+/* Every character of a notice line is in the font, and the line fits the screen. */
+static void notice_fits(const char *s)
+{
+    for (const char *c = s; *c; c++) assert(strchr(vs_chars, *c));
+    assert(vs_text_width(s, 1) <= VS_W);
+}
+
+static void test_report(void)
+{
+    static char text[VS_REPORT_MAX];
+    char lines[3][VS_NOTICE_LINE];
+    struct ls_result r;
+    struct art_result art;
+    struct vs_report in;
+    uint32_t n;
+
+    /* a sync that added songs, left FLAC and Ogg files out and could not read 7 files */
+    memset(&r, 0, sizeof r);
+    memset(&art, 0, sizeof art);
+    memset(&in, 0, sizeof in);
+    r.flacs = 1234; r.added = 10; r.updated = 2; r.removed = 1; r.renamed = 3; r.tracks = 1300; r.skipped = 7; r.wrote = 1;
+    r.playlists = 2;
+    art.albums = 120; art.art = 118; art.made = 6; art.failed = 1; art.none = 1;
+    in.outcome = VS_OUT_SYNCED; in.r = &r; in.art = &art; in.art_rc = 0; in.flacs = 12; in.others = 1;
+    in.names = VS_REPORT_NAMES;
+    for (int k = 0; k < VS_REPORT_NAMES; k++) in.name[k] = "/Music/Artist/Album/01 Song.mp3";
+    in.name[4] = "...a/very/long/path.m4a";
+    n = vs_report_text(text, sizeof text, &in);
+    assert(n == strlen(text) && n < VS_REPORT_MAX);
+    for (uint32_t i = 0; i < n; i++) if (text[i] == '\n') assert(i && text[i - 1] == '\r');   /* CRLF lines */
+    assert(strstr(text, "Result: library updated.\r\n"));
+    assert(strstr(text, "Songs in Music: 1,234\r\n"));
+    assert(strstr(text, "Changes: 10 added, 2 updated, 1 removed, 3 moved or renamed\r\n"));
+    assert(strstr(text, "Songs in the library: 1,300"));
+    assert(strstr(text, "\r\nPlaylists: 2 from the Playlists folder\r\n"));
+    assert(strstr(text, "Album art: 118 of 120 albums have a cover (6 new); 1 cover could not be read"));
+    assert(strstr(text, "; 1 album has none.\r\n"));
+    assert(strstr(text, "- 12 FLAC files. The iPod Video can't play FLAC"));
+    assert(strstr(text, "- 1 file in formats the iPod can't play"));
+    assert(strstr(text, "- 7 files could not be read"));
+    assert(strstr(text, "\r\n    Music/Artist/Album/01 Song.mp3\r\n"));          /* without the leading / */
+    assert(strstr(text, "\r\n    ...a/very/long/path.m4a\r\n"));
+    assert(strstr(text, "\r\n    and 2 more\r\n"));
+    assert(vs_report_notice(&in, lines));
+    assert(!strcmp(lines[0], "12 FLAC files not added") && !strcmp(lines[1], "7 files could not be read") &&
+           !strcmp(lines[2], "1 unsupported file"));
+    for (int k = 0; k < 3; k++) notice_fits(lines[k]);
+    {
+        /* a small buffer: cut short, still terminated */
+        char small[64];
+        memset(small, 'x', sizeof small);
+        assert(vs_report_text(small, sizeof small, &in) == sizeof small - 1 && small[sizeof small - 1] == 0);
+    }
+
+    /* nothing left out: no notice, and the report says so */
+    r.skipped = 0; in.flacs = in.others = 0; in.names = 0; r.wrote = 0;
+    vs_report_text(text, sizeof text, &in);
+    assert(strstr(text, "Result: the library was already up to date."));
+    assert(strstr(text, "- nothing: every song file in Music is in the library."));
+    assert(!vs_report_notice(&in, lines) && !lines[0][0]);
+
+    /* a failure: the reason in words, on the screen in short */
+    memset(&r, 0, sizeof r);
+    snprintf(r.msg, sizeof r.msg, "no .flac files found, keeping 12 tracks");
+    in.outcome = VS_OUT_FAILED; in.art_rc = 1; in.flacs = 1;
+    vs_report_text(text, sizeof text, &in);
+    assert(strstr(text, "Result: library NOT updated: the Music folder has no songs the iPod can play"));
+    assert(strstr(text, "sync \"no .flac files found, keeping 12 tracks\""));
+    assert(strstr(text, "- 1 FLAC file. "));
+    assert(vs_report_notice(&in, lines));
+    assert(!strcmp(lines[0], "Library not updated") && !strcmp(lines[1], "No songs found in Music") &&
+           !strcmp(lines[2], "1 FLAC file not added"));
+    for (int k = 0; k < 3; k++) notice_fits(lines[k]);
+    snprintf(r.msg, sizeof r.msg, "iTunesDB track bad");           /* no short reason: the report has it */
+    in.flacs = 0;
+    assert(vs_report_notice(&in, lines) && !lines[1][0]);
+    vs_report_text(text, sizeof text, &in);
+    assert(strstr(text, "the sync stopped at an error (see Details below)") && strstr(text, "\"iTunesDB track bad\""));
+    assert(strstr(text, "- nothing known (the sync did not finish)."));
+
+    /* every short reason is in the font and fits */
+    {
+        static const char *const msgs[] = { "out of memory", "iTunesDB too large for RAM", "too many files",
+            "too many entries in one folder", "path too long", "folders nested too deep", "can't open /Music/x",
+            "iTunesDB signature doesn't match this iPod" };
+        for (size_t k = 0; k < sizeof msgs / sizeof msgs[0]; k++) {
+            snprintf(r.msg, sizeof r.msg, "%s", msgs[k]);
+            assert(vs_report_notice(&in, lines) && lines[1][0]);
+            notice_fits(lines[1]);
+        }
+    }
+    in.r = NULL; in.outcome = VS_OUT_DATABASE; in.db_code = -3;
+    assert(vs_report_notice(&in, lines) && !strcmp(lines[1], "Library database problem"));
+    vs_report_text(text, sizeof text, &in);
+    assert(strstr(text, "could not be opened or repaired") && strstr(text, "database code -3"));
+    in.outcome = VS_OUT_NO_MEMORY;
+    assert(vs_report_notice(&in, lines) && !strcmp(lines[1], "Not enough memory"));
+    notice_fits(VS_NOTICE_TITLE);
+    notice_fits(VS_NOTICE_HINT);
+    assert(vs_text_width(VS_NOTICE_TITLE, 3) <= VS_W && vs_text_width(VS_NOTICE_HINT, 2) <= VS_W);
+    if (getenv("VSYNC_REPORT_TXT")) {                /* a look at it: VSYNC_REPORT_TXT=out.txt */
+        FILE *f = fopen(getenv("VSYNC_REPORT_TXT"), "wb");
+        in = (struct vs_report){ VS_OUT_SYNCED, 0, &r, 0, &art, 12, 1, 2, { "/Music/A/B/01 x.mp3", "/Music/A/B/02 y.m4a" } };
+        memset(&r, 0, sizeof r);
+        r.flacs = 1234; r.added = 10; r.tracks = 1300; r.skipped = 2; r.wrote = 1;
+        fwrite(text, 1, vs_report_text(text, sizeof text, &in), f);
+        fclose(f);
+    }
+
+    {
+        /* the notice: in bounds, text drawn */
+        static uint16_t fb[VS_W * VS_H + 64];
+        const char *const l[3] = { "12 FLAC files not added", "", "7 files could not be read" };
+        size_t black = 0;
+        for (size_t i = 0; i < sizeof fb / sizeof fb[0]; i++) fb[i] = 0x1234;
+        vs_draw_notice(fb, VS_NOTICE_TITLE, l, VS_NOTICE_HINT);
+        for (size_t i = VS_W * VS_H; i < sizeof fb / sizeof fb[0]; i++) assert(fb[i] == 0x1234);
+        for (size_t i = 0; i < VS_W * VS_H; i++) { black += fb[i] == VS_BLACK; assert(fb[i] != 0x1234); }
+        assert(black > 1000);
+        if (getenv("VSYNC_NOTICE_PPM")) {
+            FILE *f = fopen(getenv("VSYNC_NOTICE_PPM"), "wb");
+            fprintf(f, "P6 %d %d 255\n", VS_W, VS_H);
+            for (size_t i = 0; i < VS_W * VS_H; i++) {
+                uint16_t p = fb[i];
+                fputc((p >> 11) << 3, f); fputc(((p >> 5) & 63) << 2, f); fputc((p & 31) << 3, f);
+            }
+            fclose(f);
+        }
+    }
+    printf("PASS sync report and notice\n");
+}
+
 int main(void)
 {
     test_locations();
@@ -321,6 +458,7 @@ int main(void)
     test_version_mark();
     test_sort();
     test_screen();
+    test_report();
     test_seed();
     return 0;
 }

@@ -56,9 +56,9 @@ int main(int argc, char **argv)
         peak = memsz - best;
     }
     printf("rc=%d engine=%s tracks=%d audio=%d kept=%d updated=%d added=%d removed=%d skipped=%d renamed=%d "
-           "migrated=%d musicapp=%d noalbum=%d verified=%d reordered=%d wrote=%d playcounts=%d touched=%lu msg=%s\n",
+           "migrated=%d musicapp=%d noalbum=%d verified=%d reordered=%d wrote=%d playcounts=%d playlists=%d touched=%lu msg=%s\n",
            rc, stream ? "stream" : "ls", r.tracks, r.flacs, r.kept, r.updated, r.added, r.removed, r.skipped, r.renamed,
-           r.migrated, r.musicapp, r.noalbum, r.verified, r.reordered, r.wrote, r.playcounts, (unsigned long)peak, r.msg);
+           r.migrated, r.musicapp, r.noalbum, r.verified, r.reordered, r.wrote, r.playcounts, r.playlists, (unsigned long)peak, r.msg);
     free(mem);
     return rc ? 1 : 0;
 }

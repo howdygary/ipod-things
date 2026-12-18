@@ -113,6 +113,25 @@ function swapFirstTwo(file) {
         buf.subarray(x.at, x.at + x.tl), buf.subarray(y.at + y.tl)]);
     fs.writeFileSync(file, out);
 }
+/** [name, items] of each playlist other than the master, sorted (the same in every playlist section). */
+function ourPlaylists(file) {
+    const buf = fs.readFileSync(file), sections = [];
+    for (let o = buf.readUInt32LE(4); o < buf.length; o += buf.readUInt32LE(o + 8)) {
+        if (buf.readUInt32LE(o + 12) !== 2 && buf.readUInt32LE(o + 12) !== 3) continue;
+        const lp = o + buf.readUInt32LE(o + 4), lists = [];
+        for (let p = lp + buf.readUInt32LE(lp + 4), k = 0; k < buf.readUInt32LE(lp + 8); k++, p += buf.readUInt32LE(p + 8)) {
+            if (buf[p + 20] === 1) continue;
+            let name = null;
+            for (let q = p + buf.readUInt32LE(p + 4), m = 0; m < buf.readUInt32LE(p + 12); m++, q += buf.readUInt32LE(q + 8))
+                if (buf.readUInt32LE(q + 12) === 1) { name = buf.toString('utf16le', q + 40, q + 40 + buf.readUInt32LE(q + 28)); break; }
+            lists.push([name, buf.readUInt32LE(p + 16)]);
+        }
+        sections.push(lists.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
+    }
+    assert(sections.length > 0, 'no playlist section');
+    for (const s of sections.slice(1)) assert.deepEqual(s, sections[0]);
+    return sections[0];
+}
 function playCounts(root, count, perTrack) {
     const el = 0x1c, b = Buffer.alloc(0x60 + el * count);
     b.write('mhdp', 0); b.writeUInt32LE(0x60, 4); b.writeUInt32LE(el, 8); b.writeUInt32LE(count, 12);
@@ -182,4 +201,47 @@ test('1,500 tracks in a quarter of the memory libsync needs, then additions and 
     const second = compare(lib, { streamMem: ['--mem', String(3 << 20)], expect: /added=2 .*removed=10 .*wrote=1/ });
     assert(second.stream.touched < 3 << 20);
     assert(fs.statSync(db(lib)).size > 2 << 20, 'the database alone is larger than three quarters of the memory');
+});
+
+test('.m3u playlists: written, unchanged, touched, renamed, removed, with iTunes tracks and in little memory', () => {
+    const base = path.join(work, 'pl');
+    samples(base, '--batch', '1');
+    samples(base, '--batch', '2');
+    samples(base, '--large', '400');
+    run(exe, [base, '--seed', '--engine', 'ls', '--rng', RNG, '--now', NOW, '--db-out', path.join(work, 'unused3')]);
+    let lib = compare(base, { expect: /added=405 .*playlists=0/ }).root;
+    // one track becomes iTunes's, as in the test above
+    fs.mkdirSync(path.join(lib, 'iPod_Control', 'Music', 'F00'), { recursive: true });
+    fs.renameSync(path.join(lib, 'Music', 'Demo Group', 'Demo Record', '01 Demo Song.m4a'),
+        path.join(lib, 'iPod_Control', 'Music', 'F00', 'DEMO.m4a'));
+    retarget(db(lib), 'Demo Song.m4a', ':iPod_Control:Music:F00:DEMO.m4a');
+    const pls = path.join(lib, 'Playlists');
+    fs.mkdirSync(pls);
+    // a byte order mark, CRLF, comments, relative, absolute, backslash and /<HDD0> paths, a file that
+    // isn't there, a repeat, trailing spaces and blank lines
+    fs.writeFileSync(path.join(pls, 'Road Trip.m3u'), '\ufeff#EXTM3U\r\n#EXTINF:30,Sample Artist - First Sample\r\n' +
+        'Sample Artist/Sample Album/01 First Sample.mp3\r\n/Music/Demo Group/Demo Record/02 Demo Song Two.mp3  \r\n\r\n' +
+        '\\Music\\Example Band\\Example Album\\01 Example Track.mp3\r\n/<HDD0>/Music/Sample Artist/Sample Album/02 Second Sample.m4a\r\n' +
+        'Nobody/Nothing/01 Missing.mp3\r\nSample Artist/Sample Album/01 First Sample.mp3\r\n/iPod_Control/Music/F00/DEMO.m4a\r\n');
+    fs.writeFileSync(path.join(pls, 'Favourites.m3u8'), '#PLAYLIST:Best of Café\n' +
+        Array.from({ length: 300 }, (_, i) => {
+            const a = String(1 + (i % 40)).padStart(4, '0'), t = 1 + Math.floor(i / 40) % 10;
+            return `Sample Artist ${a}/Sample Album ${a}/${String(t).padStart(2, '0')} Sample Track ${t}.mp3`;
+        }).join('\n'));
+    fs.writeFileSync(path.join(pls, 'Empty.m3u'), '#EXTM3U\n');
+    fs.writeFileSync(path.join(pls, 'notes.txt'), 'not a playlist');
+    const mem = { streamMem: ['--mem', String(3 << 20)] };
+    lib = compare(lib, { ...mem, expect: /kept=404 .*wrote=1 .*playlists=3/ }).root;
+    // Road Trip: 6 of its 8 lines (one file missing, one repeated, the iTunes track found)
+    assert.deepEqual(ourPlaylists(db(lib)), [['Best of Café', 300], ['Empty', 0], ['Road Trip', 6]]);
+    compare(lib, { ...mem, expect: /wrote=0/ });                              // nothing changed
+    const touched = path.join(lib, 'Playlists', 'Road Trip.m3u');
+    fs.utimesSync(touched, new Date(1700000600 * 1000), new Date(1700000600 * 1000));
+    lib = compare(lib, { ...mem, expect: /kept=404 .*wrote=1 .*playlists=3/ }).root;
+    fs.renameSync(path.join(lib, 'Playlists', 'Empty.m3u'), path.join(lib, 'Playlists', 'Still Empty.m3u'));
+    lib = compare(lib, { ...mem, expect: /wrote=1 .*playlists=3/ }).root;
+    fs.rmSync(path.join(lib, 'Playlists', 'Favourites.m3u8'));
+    lib = compare(lib, { ...mem, expect: /wrote=1 .*playlists=2/ }).root;
+    fs.rmSync(path.join(lib, 'Playlists'), { recursive: true });
+    compare(lib, { ...mem, expect: /wrote=1 .*playlists=0/ });
 });
