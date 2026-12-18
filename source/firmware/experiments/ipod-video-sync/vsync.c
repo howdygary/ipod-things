@@ -519,7 +519,11 @@ static int vs_first_at(uint8_t *rec, uint32_t cluster, const char *dir, uint32_t
 struct vs_file {
     uint32_t rec[0x108 / 4];   /* the path record stays with the open file */
     uint32_t fh[0x30 / 4];
+#if defined(VS_NATIVE_FLAC) && VS_NATIVE_FLAC
+    uint32_t size, pos;
+#else
     long size, pos;
+#endif
     int used, write;
 };
 static struct vs_file fds[VS_NFD];
@@ -577,7 +581,11 @@ long ls_read(int fd, void *buf, long n)
     struct vs_file *f = fd_get(fd);
     uint32_t len;
     if (!f || n < 0) return -1;
+#if defined(VS_NATIVE_FLAC) && VS_NATIVE_FLAC
+    if ((uint32_t)n > f->size - f->pos) n = (long)(f->size - f->pos);
+#else
     if (n > f->size - f->pos) n = f->size - f->pos;
+#endif
     if (n <= 0) return 0;
     len = (uint32_t)n;
     if (fw_file_read(f->fh, &len, buf) && !len) return -1;
@@ -603,7 +611,11 @@ long ls_write(int fd, const void *buf, long n)
 long ls_seek(int fd, long off)
 {
     struct vs_file *f = fd_get(fd);
+#if defined(VS_NATIVE_FLAC) && VS_NATIVE_FLAC
+    if (!f || off < 0 || (uint32_t)off > f->size || fw_file_seek(f->fh, 0, (uint64_t)off)) return -1;
+#else
     if (!f || off < 0 || off > f->size || fw_file_seek(f->fh, 0, (uint64_t)off)) return -1;
+#endif
     f->pos = off;
     return off;
 }
@@ -611,7 +623,13 @@ long ls_seek(int fd, long off)
 long ls_fsize(int fd)
 {
     struct vs_file *f = fd_get(fd);
+#if defined(VS_NATIVE_FLAC) && VS_NATIVE_FLAC
+    /* libsync's signed-length tag reader only needs the metadata prefix. Keep
+     * large FAT file sizes unsigned internally, but don't overflow its limit. */
+    return f ? (long)(f->size > 0x7fffffffu ? 0x7fffffffu : f->size) : -1;
+#else
     return f ? f->size : -1;
+#endif
 }
 
 int ls_close(int fd)

@@ -118,11 +118,16 @@ static int vs_ends_ci(const char *s, const char *ext)
     return 1;
 }
 
-/* Folder entries the Video sync leaves out: FLAC (the Video does not play it), and the folder of
+/* Folder entries the default Video sync leaves out: FLAC, and the folder of
  * the Classic feature not taken over yet (TV episodes). */
 static int vs_hidden_file(const char *name)
 {
+#if defined(VS_NATIVE_FLAC) && VS_NATIVE_FLAC
+    (void)name;
+    return 0;
+#else
     return vs_ends_ci(name, ".flac");
+#endif
 }
 static int vs_hidden_folder(const char *path)
 {
