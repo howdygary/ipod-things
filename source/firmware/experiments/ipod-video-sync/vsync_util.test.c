@@ -184,6 +184,23 @@ static void test_paths_and_policy(void)
     printf("PASS paths and policy\n");
 }
 
+static void test_version_mark(void)
+{
+    uint16_t t[256] = { 3, '1', '.', '3' }, other[8] = { 3, '1', '.', '2' }, longer[8] = { 5, '1', '.', '3', '.', '1' };
+    const char *want = "1.3 GaryOS";
+    vs_mark_version(t, want);
+    assert(t[0] == strlen(want));
+    for (size_t i = 0; i < strlen(want); i++) assert(t[i + 1] == (uint16_t)want[i]);
+    vs_mark_version(t, want);                        /* already marked: left alone */
+    assert(t[0] == strlen(want));
+    vs_mark_version(other, want);
+    assert(other[0] == 3 && other[3] == '2');
+    vs_mark_version(longer, want);
+    assert(longer[0] == 5 && longer[5] == '1');
+    vs_mark_version(NULL, want);
+    printf("PASS version mark\n");
+}
+
 static void test_seed(void)
 {
     static const uint8_t id[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
@@ -294,6 +311,7 @@ int main(void)
 {
     test_locations();
     test_paths_and_policy();
+    test_version_mark();
     test_sort();
     test_screen();
     test_seed();

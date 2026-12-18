@@ -109,4 +109,8 @@ int fw_track_set_location(uint8_t *track, const char *s, int n);
 #define FW_TRACK_FLAG  0xdcu
 #define FW_LOC_FLAG    0x24u              /* FW_TRACK_FLAG - FW_TRACK_LOC */
 
+/* Settings > About (the marker experiment's M1a): the version formatter 0x9ee70 writes the
+ * length-prefixed UTF-16 text "1.3". Its only caller, 0x1e8a94, does not use a return value. */
+void fw_version_format(uint16_t *text);
+
 #endif

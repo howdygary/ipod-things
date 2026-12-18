@@ -15,6 +15,17 @@
 #define VS_PATH_MAX  255                  /* the longest path the firmware's FAT layer takes */
 #define VS_LOC_INLINE 55                  /* Apple's cap: 20 skipped + 35 kept */
 
+/* Settings > About: Apple's version formatter writes a length-prefixed UTF-16 text (at most 255
+ * units). Exactly "1.3" becomes the ASCII `mark`; any other text is left as Apple wrote it. */
+static void vs_mark_version(uint16_t *text, const char *mark)
+{
+    unsigned i;
+    if (!text || !mark || text[0] != 3 || text[1] != '1' || text[2] != '.' || text[3] != '3')
+        return;
+    for (i = 0; mark[i] && i < 255; i++) text[i + 1] = (uint8_t)mark[i];
+    text[0] = (uint16_t)i;
+}
+
 /* Apple passes the UTF-16 unit count as the byte length of the UTF-8 text, one byte short per
  * non-ASCII character. The real length when the NUL-terminated text has exactly n units. */
 static int vs_loc_len(const char *s, int n)
