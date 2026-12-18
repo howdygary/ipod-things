@@ -2,10 +2,34 @@
 // Synthetic iPod drives for the tests: Apple's container format (MBR, firmware partition header,
 // image directory, FAT32 boot sector) around made-up image bytes, in either sector size. No Apple
 // code or data.
-import { STOP_SIGN } from './disk-head.mjs';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { STOP_SIGN, hex, memorySource, sha256 } from './disk-head.mjs';
+import { dumpHead } from './dump-head.mjs';
 import { additive } from './firmware-layout.mjs';
+import { readDump } from './inspect-head.mjs';
 
 export const pattern = (length, seed) => Buffer.from(Array.from({ length }, (_, index) => (index * 7 + seed * 13) & 0xff));
+
+/** dump-head.mjs's dump of a fixture, read back with its record. */
+export function dumpOf(fixture) {
+    const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ipod-hw-')), 'head.img');
+    dumpHead(memorySource(fixture.drive, fixture.sectorSize), out, { sourceInfo: { kind: 'file' } });
+    return readDump(out);
+}
+
+/** A longer "build" of the fixture's OSOS: two words changed and bytes appended, with its report. */
+export function patchedOsos(fixture, { extra = 0x600, sites = [0x100, 0x200] } = {}) {
+    const stock = fixture.images[0].bytes;
+    const patched = Buffer.concat([stock, pattern(extra, 5)]);
+    for (const at of sites) patched.writeUInt32LE((stock.readUInt32LE(at) ^ 0xffffffff) >>> 0, at);
+    const report = {
+        inputSha256: sha256(stock), outputSha256: sha256(patched),
+        sites: sites.map(at => ({ at: hex(at), was: hex(stock.readUInt32LE(at)), now: hex(patched.readUInt32LE(at)) })),
+    };
+    return { stock, patched, report };
+}
 
 /**
  * Images sit back to back the way Apple lays them out: each image's directory offset is the end of

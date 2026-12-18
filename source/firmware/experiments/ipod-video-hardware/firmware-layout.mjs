@@ -111,7 +111,10 @@ export function readFirmwareLayout(partition, { sectorSize }) {
 
     const hibe = images.find(image => image.tag === 'hibe');
     const others = images.filter(image => image !== hibe);
-    const lastEnd = Math.max(...others.map(image => image.contentEnd));
+    // Apple's layout ends with aupd, then the boot page and hibernation image; once rsrc has been
+    // moved past them, aupd is still the anchor.
+    const anchor = others.find(image => image.tag === 'aupd') ?? others.reduce((a, b) => (b.contentEnd > a.contentEnd ? b : a));
+    const lastEnd = anchor.contentEnd;
     if (hibe) {
         // The boot page sits between the image before hibe and hibe itself.
         const ends = others.map(image => image.contentEnd).filter(end => end <= hibe.devOffset);
