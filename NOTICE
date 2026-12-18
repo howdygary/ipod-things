@@ -45,10 +45,21 @@ Upstream projects and attribution:
   cached-loading pattern, firmware mapping, and guarded recipe reference for
   the isolated experimental Video markers; Video 1.3 C file layer, heap,
   library loader and extended patch area research for the experimental Video
-  music folder sync. GPL-2.0-or-later; adaptation GPL-3.0-only.
+  music folder sync; for the experimental Video UI (split main menu and Cover
+  Flow), the user-interface research (display, events, views, menus, the
+  library in RAM, the play list) and code adapted from its cover-flow 0.6.8,
+  split-clock 1.5, split-shade, dark-mode and album-artists patches and its
+  patcher's Menu insertion. GPL-2.0-or-later; adaptation GPL-3.0-only.
+- RockWheel (https://github.com/ssarkisy/RockWheel) by ssarkisy: its measured
+  model of the iPod classic's Cover Flow (geometry, motion, the album card),
+  used as the design reference for the experimental Video UI's Cover Flow; no
+  code copied. GPL-2.0.
+- AstraPod (https://github.com/gfhdhytghd/AstraPod): its notes on the iPod
+  classic's main-menu previews and Cover Flow, used as a design reference for
+  the experimental Video UI; no code copied.
 - ipod-emulator (https://github.com/siggifly/ipod-emulator), commit
   561457307a90622fa24224b55b8325ec5450382c: used, not included, to test the
-  experimental Video markers and music folder sync. emulator-windows.patch is
+  experimental Video markers, music folder sync and UI. emulator-windows.patch is
   a small Windows build fix to its source. GPL-3.0.
 - Cupertino Icons / Framework7 Icons (https://github.com/flutter/packages) by
   Vladimir Kharlampidi: Settings and Appearance menu glyphs. MIT License

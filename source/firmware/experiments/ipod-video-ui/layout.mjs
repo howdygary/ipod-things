@@ -5,7 +5,7 @@
 //   split  the main menu's View 24430 again with the list ending at x 160 and a pane label beside it
 // The resource format, the element edges and the ½–½ split are adapted from iPod5.5Firm
 // src/ipodfw/resources.py, src/ipodfw/themeimport.py (view_elements) and re/home-screen-views.py with
-// re/home-screen.md ("Edge format of a View element", "Half width") at 0.1.256 (TheFauxDreamer,
+// re/home-screen.md ("Edge format of a View element", "Half width") at commit 43eda56 (TheFauxDreamer,
 // GPL-2.0-or-later), as GPL-3.0-only.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

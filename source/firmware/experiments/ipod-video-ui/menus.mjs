@@ -5,7 +5,7 @@
 //   split      Settings > Split Menu, after Main Menu (Menu 24598): a copy of the Sound Check On/Off row
 // The new Menus go into generated C (build output only: they hold Apple's items) and each Menu's table entry
 // becomes a guarded 'data' site. Item format and insertion adapted from iPod5.5Firm src/ipodfw/patcher.py
-// (insert_menu_item, insert_settings_item) and docs/patch-system.md ("Menu items", "Settings items") at 0.1.256
+// (insert_menu_item, insert_settings_item) and docs/patch-system.md ("Menu items", "Settings items") at commit 43eda56
 // (TheFauxDreamer, GPL-2.0-or-later), as GPL-3.0-only.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
