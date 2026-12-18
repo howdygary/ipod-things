@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { fw13, recipe } from '../ipod-video-sync/build.mjs';
+import { features, fw13ui, modules, parseFeatures, uiModule, uiSites } from './recipe.mjs';
+
+test('features parse in a fixed order; unknown ones are refused', () => {
+    assert.deepEqual(parseFeatures('none'), []);
+    assert.deepEqual(parseFeatures(), []);
+    assert.deepEqual(parseFeatures('all'), [...features]);
+    assert.deepEqual(parseFeatures('coverflow,split'), ['split', 'coverflow']);
+    assert.throws(() => parseFeatures('split,flip'), /Unknown UI feature: flip/);
+    assert.equal(uiModule({ featureList: [], input: Buffer.alloc(0) }), null);
+});
+
+test("UI sites are aligned, inside Apple's code, unique, and clear of the sync's sites", () => {
+    const sync = new Set(recipe.sites.map(site => site.at));
+    const seen = new Set();
+    for (const site of uiSites) {
+        assert(site.at % 4 === 0 && site.at < recipe.codeEnd, `0x${site.at.toString(16)}`);
+        assert(!sync.has(site.at) && !seen.has(site.at), `0x${site.at.toString(16)} repeats`);
+        seen.add(site.at);
+        assert(['word', 'b'].includes(site.kind) && /^ui_hook_/.test(site.hook));
+        assert(site.features.length && site.features.every(name => features.includes(name)));
+    }
+    // the lookup's first instruction is the push the hook's wrapper replays
+    assert.equal(uiSites.find(site => site.at === 0x21f254).word, 0xe92d40f8);
+});
+
+test("UI firmware names neither repeat the sync's nor point outside Apple's image", () => {
+    for (const [name, value] of Object.entries(fw13ui)) {
+        assert(!(name in fw13), `${name} repeats the sync's`);
+        assert(Number.isInteger(value) && value > 0 && value < recipe.codeEnd, name);
+    }
+    // each hooked word's original is linked under a name (uihooks.c calls it)
+    const originals = { 0x6772c0: 'fw_list_event', 0x6701f0: 'fw_ui_event', 0x17ef8c: 'fw_display_damage',
+        0x6776f8: 'fw_menu_activate', 0x677a14: 'fw_label_draw', 0x6701ec: 'fw_status_event', 0x670fa8: 'fw_notify',
+        0x66c94c: 'fw_settings_get', 0x66c950: 'fw_settings_set' };
+    for (const site of uiSites.filter(site => site.kind === 'word'))
+        assert.equal(fw13ui[originals[site.at]], site.word, `0x${site.at.toString(16)}`);
+    assert.equal(fw13ui.fw_lookup_continue, 0x21f258);
+});
+
+test('every feature module is listed once', () => {
+    const files = Object.values(modules).flat().map(([file]) => file);
+    assert.equal(new Set(files).size, files.length);
+});

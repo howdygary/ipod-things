@@ -3,7 +3,9 @@
 // builds the payload, appends it after Apple's image in the extended area iPod5.5Firm uses
 // (0x736800 up to 0x7F8000) and changes six checked words of Apple's code. Output goes only to
 // a fresh folder outside this worktree; Apple bytes never enter Git.
-//   node build.mjs --input package-13.osos.bin --output-dir OUT
+//   node build.mjs --input package-13.osos.bin --output-dir OUT [--ui none|all|split,coverflow]
+// --ui adds GaryOS's UI features (../ipod-video-ui: the iPod classic's split main menu and Cover Flow) to
+// the same payload, with their own checked words and resource entries; none (the default) is the sync alone.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -11,6 +13,7 @@ import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { parseFeatures, uiModule, uiSourceNames, folder as uiFolder } from '../ipod-video-ui/recipe.mjs';
 
 const source = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(source, '..', '..', '..', '..');
@@ -96,8 +99,19 @@ export function branch(from, to, { link = true, cond = 14 } = {}) {
     return ((cond << 28) | (link ? 0x0b000000 : 0x0a000000) | (offset & 0xffffff)) >>> 0;
 }
 
+/**
+ * A site's original word. Kinds: 'bl' (a call to `original`), 'b' (`word`, replaced by a branch), 'word' (a
+ * vtable slot or literal holding `word`, replaced by the hook's address) and 'data' (`expect`, consecutive
+ * words such as a resource table entry, replaced by `words(symbols)`).
+ */
 export function expectedWord(site) {
-    return site.kind === 'bl' ? branch(site.at, site.original, { cond: site.cond ?? 14 }) : site.word;
+    if (site.kind === 'bl') return branch(site.at, site.original, { cond: site.cond ?? 14 });
+    if (site.kind === 'data') return site.expect[0];
+    return site.word;
+}
+
+function siteWords(site) {
+    return site.kind === 'data' ? site.expect.map((_, i) => site.at + 4 * i) : [site.at];
 }
 
 export function validateInput(input, spec = recipe) {
@@ -105,9 +119,17 @@ export function validateInput(input, spec = recipe) {
     assert.equal(sha256(input), spec.sha256, 'OSOS SHA-256 mismatch');
     assert.equal(input.readUInt32LE(spec.codeEnd), 0xaa55aa55, 'End marker mismatch');
     assert(input.subarray(spec.codeEnd + 4).every(byte => byte === 0), 'Image tail is not empty');
+    const seen = new Set();
     for (const site of spec.sites) {
-        assert(site.at + 4 <= spec.codeEnd, 'Patch site outside Apple code');
-        assert.equal(input.readUInt32LE(site.at), expectedWord(site), `Patch site 0x${site.at.toString(16)} mismatch`);
+        assert(['bl', 'b', 'word', 'data'].includes(site.kind), `Unknown site kind ${site.kind}`);
+        for (const at of siteWords(site)) {
+            assert(at % 4 === 0 && at + 4 <= spec.codeEnd, 'Patch site outside Apple code');
+            assert(!seen.has(at), `Patch site 0x${at.toString(16)} given twice`);
+            seen.add(at);
+        }
+        const expected = site.kind === 'data' ? site.expect : [expectedWord(site)];
+        expected.forEach((word, i) => assert.equal(input.readUInt32LE(site.at + 4 * i), word >>> 0,
+            `Patch site 0x${(site.at + 4 * i).toString(16)} mismatch`));
     }
 }
 
@@ -120,14 +142,25 @@ export function applyPayload(input, payload, hooks, spec = recipe) {
     input.copy(output);
     payload.copy(output, spec.base);
     for (const site of spec.sites) {
+        if (site.kind === 'data') {
+            const words = site.words(hooks);
+            assert(Array.isArray(words) && words.length === site.expect.length && words.every(Number.isInteger),
+                `Data site 0x${site.at.toString(16)} needs ${site.expect.length} words`);
+            words.forEach((word, i) => output.writeUInt32LE(word >>> 0, site.at + 4 * i));
+            continue;
+        }
         const to = hooks[site.hook];
         assert(Number.isInteger(to) && to >= spec.base && to < end, `Hook ${site.hook} outside the payload`);
-        output.writeUInt32LE(branch(site.at, to, { link: site.kind === 'bl', cond: site.cond ?? 14 }), site.at);
+        output.writeUInt32LE(site.kind === 'word' ? to
+            : branch(site.at, to, { link: site.kind === 'bl', cond: site.cond ?? 14 }), site.at);
     }
     const changed = [];
     for (let at = 0; at < input.length; at += 4)
         if (input.readUInt32LE(at) !== output.readUInt32LE(at)) changed.push(at);
-    assert.deepEqual(changed, spec.sites.map(site => site.at).sort((a, b) => a - b), 'Unexpected changes');
+    // every code site changes; a data word may keep its value (a size that stays the same)
+    const declared = new Set(spec.sites.flatMap(siteWords));
+    assert(changed.every(at => declared.has(at)), 'Unexpected changes');
+    assert(spec.sites.every(site => site.kind === 'data' || changed.includes(site.at)), 'Unexpected changes');
     assert(output.subarray(input.length, spec.base).every(byte => byte === 0));
     assert(output.subarray(end).every(byte => byte === 0));
     return output;
@@ -153,14 +186,62 @@ const cflags = [
     '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-unused-but-set-global',
 ];
 
+/** The linker script: the sync's alone, or with a UI module's firmware names and kept sections. */
+export function linkerScript(ui = null) {
+    const names = { ...fw13 };
+    if (ui) for (const [name, value] of Object.entries(ui.symbols)) {
+        assert(!(name in names), `UI firmware name ${name} repeats the sync's`);
+        names[name] = value;
+    }
+    const keep = [...recipe.sites.map(site => `KEEP(*(.text.${site.hook}))`),
+        ...(ui ? [...ui.sites.filter(site => site.hook).map(site => `KEEP(*(.text.${site.hook}))`),
+            ...ui.keep.map(section => `KEEP(*(${section}))`)] : [])];
+    return `
+ENTRY(vs_parse_hook)
+${Object.entries(names).map(([name, value]) => `${name} = 0x${value.toString(16)};`).join('\n')}
+SECTIONS {
+  . = 0x${recipe.base.toString(16)};
+  .payload : {
+    ${keep.join(' ')}
+    *(.text*) *(.rodata*)
+    . = ALIGN(4);
+    *(.data*)
+    . = ALIGN(8);
+    __vs_bss = .;
+    *(.bss*) *(COMMON)
+    . = ALIGN(16);
+    __vs_end = .;
+  } =0x00000000
+  /DISCARD/ : { *(.ARM.exidx*) *(.ARM.extab*) *(.comment) *(.note*) *(.ARM.attributes) }
+}
+ASSERT(__vs_end <= 0x${recipe.limit.toString(16)}, "Payload too large")
+`;
+}
+
+/** Bytes each object put in the payload, from ld.lld's map (input sections by file). */
+function objectSizes(map, objects) {
+    const sizes = Object.fromEntries(objects.map(name => [path.basename(name), 0]));
+    for (const line of map.split(/\r?\n/)) {
+        const m = /^\s*[0-9a-f]+\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+\s+(\S+):\((\.[^)]+)\)/.exec(line);
+        if (m && m[2].length && path.basename(m[2]) in sizes) sizes[path.basename(m[2])] += parseInt(m[1], 16);
+    }
+    return sizes;
+}
+
 function build() {
-    const { values } = parseArgs({ options: { input: { type: 'string' }, 'output-dir': { type: 'string' } } });
+    const { values } = parseArgs({ options: {
+        input: { type: 'string' }, 'output-dir': { type: 'string' }, ui: { type: 'string', default: 'none' },
+    } });
     const inputPath = normalFilePath(values.input);
     const outputPath = normalFilePath(values['output-dir']);
     assert(fs.statSync(inputPath).isFile(), 'Input must be a regular OSOS file');
     const input = fs.readFileSync(inputPath);
     validateInput(input);
     checkVendored();
+    // --ui none (the default) builds the sync alone, byte for byte as before; see ../ipod-video-ui/
+    const ui = uiModule({ featureList: parseFeatures(values.ui), input });
+    const spec = ui ? { ...recipe, sites: [...recipe.sites, ...ui.sites] } : recipe;
+    validateInput(input, spec);
 
     // Resolve the existing parent too, so a repository junction cannot hide the output.
     const parent = fs.realpathSync(path.dirname(outputPath));
@@ -179,28 +260,21 @@ function build() {
     run('clang', [...cflags, '-O2', '-c', path.join(foldersync, 'dither565.c'), '-o', out('dither565.o')]);
     // -O2: at -Oz LLVM may turn the 64-bit shift helpers back into calls of themselves
     run('clang', [...cflags, '-O2', '-c', path.join(source, 'rt.c'), '-o', out('rt.o')]);
-    fs.writeFileSync(out('vsync.ld'), `
-ENTRY(vs_parse_hook)
-${Object.entries(fw13).map(([name, value]) => `${name} = 0x${value.toString(16)};`).join('\n')}
-SECTIONS {
-  . = 0x${recipe.base.toString(16)};
-  .payload : {
-    ${recipe.sites.map(site => `KEEP(*(.text.${site.hook}))`).join(' ')}
-    *(.text*) *(.rodata*)
-    . = ALIGN(4);
-    *(.data*)
-    . = ALIGN(8);
-    __vs_bss = .;
-    *(.bss*) *(COMMON)
-    . = ALIGN(16);
-    __vs_end = .;
-  } =0x00000000
-  /DISCARD/ : { *(.ARM.exidx*) *(.ARM.extab*) *(.comment) *(.note*) *(.ARM.attributes) }
-}
-ASSERT(__vs_end <= 0x${recipe.limit.toString(16)}, "Payload too large")
-`, { flag: 'wx' });
+    const objects = [out('vsync.o'), out('vart.o'), out('rbjpeg.o'), out('dither565.o'), out('rt.o')];
+    const uiObjects = [];
+    if (ui) {
+        // generated C holds Apple's stock records copied from the input: it stays in this output folder
+        for (const file of ui.generated) fs.writeFileSync(out(file.name), file.text, { flag: 'wx' });
+        const includes = [source, ...ui.includes].flatMap(dir => ['-I', dir]);
+        for (const { path: file, opt } of [...ui.sources, ...ui.generated.map(file => ({ path: out(file.name), opt: '-Oz' }))]) {
+            const object = out(`ui-${path.basename(file, '.c')}.o`);
+            run('clang', [...cflags, ...includes, opt, '-c', file, '-o', object]);
+            uiObjects.push(object);
+        }
+    }
+    fs.writeFileSync(out('vsync.ld'), linkerScript(ui), { flag: 'wx' });
     run('ld.lld', ['-m', 'armelf', '--no-undefined', '--fatal-warnings', '--gc-sections', '--emit-relocs',
-        '-T', out('vsync.ld'), out('vsync.o'), out('vart.o'), out('rbjpeg.o'), out('dither565.o'), out('rt.o'),
+        '-T', out('vsync.ld'), ...objects, ...uiObjects, ...(ui ? ['-Map', out('vsync.map')] : []),
         '-o', out('vsync.elf')]);
     const elf = fs.readFileSync(out('vsync.elf'));
     assert.equal(elf.toString('hex', 0, 7), '7f454c46010101', 'Expected little-endian ELF32');
@@ -221,11 +295,12 @@ ASSERT(__vs_end <= 0x${recipe.limit.toString(16)}, "Payload too large")
     assert.equal(payload.length, symbols.__vs_end - recipe.base, 'Binary does not cover the payload');
     assert(payload.subarray(symbols.__vs_bss - recipe.base).every(byte => byte === 0), 'bss must start zeroed');
 
-    const output = applyPayload(input, payload, symbols);
+    const output = applyPayload(input, payload, symbols, spec);
     fs.writeFileSync(out('osos-vsync.bin'), output, { flag: 'wx' });
-    const stack = ['vsync', 'vart', 'rbjpeg'].flatMap(name => fs.readFileSync(out(`${name}.su`), 'utf8').split(/\r?\n/))
+    const frames = names => names.flatMap(name => fs.readFileSync(out(`${name}.su`), 'utf8').split(/\r?\n/))
         .filter(Boolean).map(line => line.split('\t')).map(([fn, bytes]) => [fn.split(':').at(-1), Number(bytes)])
         .sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const stack = frames(['vsync', 'vart', 'rbjpeg']);
     const report = {
         inputSha256: sha256(input),
         outputSha256: sha256(output),
@@ -244,6 +319,25 @@ ASSERT(__vs_end <= 0x${recipe.limit.toString(16)}, "Payload too large")
         compiler: run('clang', ['--version']).split(/\r?\n/)[0],
         sources: sourceManifest(),
     };
+    if (ui) {
+        const map = fs.readFileSync(out('vsync.map'), 'utf8');
+        report.ui = {
+            features: ui.features,
+            compiled: uiObjects.map(name => path.basename(name)),
+            bytes: objectSizes(map, uiObjects),
+            imageRoom: recipe.limit - (recipe.base + payload.length),
+            sites: ui.sites.map(site => ({
+                at: `0x${site.at.toString(16)}`,
+                kind: site.kind,
+                was: (site.kind === 'data' ? site.expect : [expectedWord(site)]).map(w => `0x${(w >>> 0).toString(16)}`),
+                now: (site.kind === 'data' ? site.expect : [0]).map((_, i) => `0x${output.readUInt32LE(site.at + 4 * i).toString(16)}`),
+                to: site.hook ?? site.name,
+            })),
+            largestStackFrames: Object.fromEntries(frames(uiObjects.map(name => path.basename(name, '.o')))),
+            sources: Object.fromEntries(uiSourceNames().map(name =>
+                [`ipod-video-ui/${name}`, sha256(fs.readFileSync(path.join(uiFolder, name)))])),
+        };
+    }
     fs.writeFileSync(out('report.json'), `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' });
     console.log(JSON.stringify(report, null, 2));
 }

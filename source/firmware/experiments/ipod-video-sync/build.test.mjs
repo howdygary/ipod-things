@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { applyPayload, branch, checkVendored, expectedWord, recipe, sha256, sourceManifest, validateInput } from './build.mjs';
+import { applyPayload, branch, checkVendored, expectedWord, linkerScript, recipe, sha256, sourceManifest, validateInput } from './build.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -101,4 +101,48 @@ test("the build report's source list covers the firmware sources and the pinned 
         assert.equal(sources[name], sha256(fs.readFileSync(path.join(here, name))), name);
     }
     assert(!Object.keys(sources).some(name => /\.test\.c$|^host\//.test(name)));
+});
+
+test('word sites take the hook address, data sites their words; a data word may keep its value', () => {
+    const { input, spec, hooks } = fixture();
+    input.writeUInt32LE(0x0023b704, 0x50);                       // a vtable slot
+    input.writeUInt32LE(0x001a41c4, 0x60);                       // a resource table entry: offset, size
+    input.writeUInt32LE(0x000000d0, 0x64);
+    const sites = [...spec.sites, { at: 0x50, kind: 'word', word: 0x0023b704, hook: 'hook_w' },
+        { at: 0x60, kind: 'data', expect: [0x1a41c4, 0xd0], words: sym => [sym.view - 0x100, 0xd0] }];
+    const ext = { ...spec, sha256: sha256(input), sites };
+    const out = applyPayload(input, Buffer.alloc(0x40, 0x5a), { ...hooks, hook_w: 0x228, view: 0x230 }, ext);
+    assert.equal(out.readUInt32LE(0x50), 0x228);
+    assert.equal(out.readUInt32LE(0x60), 0x130);
+    assert.equal(out.readUInt32LE(0x64), 0xd0);                  // unchanged size: still a declared word
+    assert.equal(expectedWord(sites[4]), 0x0023b704);
+});
+
+test('refuses wrong or doubled word and data sites, data of the wrong length, and stray words', () => {
+    const { input, spec, hooks } = fixture();
+    input.writeUInt32LE(0x0023b704, 0x50);
+    input.writeUInt32LE(0x001a41c4, 0x60);
+    const ext = sites => ({ ...spec, sha256: sha256(input), sites: [...spec.sites, ...sites] });
+    const word = { at: 0x50, kind: 'word', word: 0x0023b704, hook: 'hook_w' };
+    assert.throws(() => validateInput(input, ext([{ ...word, word: 0x0023b708 }])), /Patch site 0x50 mismatch/);
+    assert.throws(() => validateInput(input, ext([word, { ...word }])), /given twice/);
+    assert.throws(() => validateInput(input, ext([{ at: 0x60, kind: 'data', expect: [0x1a41c4, 1] }])), /Patch site 0x64 mismatch/);
+    assert.throws(() => validateInput(input, ext([{ at: 0x50, kind: 'nop', word: 0 }])), /Unknown site kind/);
+    const data = { at: 0x60, kind: 'data', expect: [0x1a41c4, 0], words: () => [1] };
+    assert.throws(() => applyPayload(input, Buffer.alloc(0x40), { ...hooks, hook_w: 0x228 }, ext([word, data])), /needs 2 words/);
+    assert.throws(() => applyPayload(input, Buffer.alloc(0x40), { ...hooks, hook_w: 0x100 }, ext([word])), /hook_w outside/);
+});
+
+test("without UI the linker script is the sync's own; with UI it adds the UI names and kept sections", () => {
+    const plain = linkerScript();
+    assert.equal(plain, linkerScript(null));
+    assert.match(plain, /KEEP\(\*\(\.text\.vs_parse_hook\)\) KEEP/);
+    assert(!/ui_hook|fw_list_event/.test(plain));
+    const ui = { symbols: { fw_list_event: 0x23b704 }, sites: [{ at: 0x6772c0, kind: 'word', hook: 'ui_hook_list_event' },
+        { at: 0x337428, kind: 'data', expect: [1, 2], words: () => [1, 2] }], keep: ['.rodata.ui_layout*'] };
+    const with_ = linkerScript(ui);
+    assert.match(with_, /fw_list_event = 0x23b704;/);
+    assert.match(with_, /KEEP\(\*\(\.text\.ui_hook_list_event\)\)/);
+    assert.match(with_, /KEEP\(\*\(\.rodata\.ui_layout\*\)\)/);
+    assert.throws(() => linkerScript({ ...ui, symbols: { fw_free: 1 } }), /fw_free repeats/);
 });
