@@ -113,4 +113,17 @@ int fw_track_set_location(uint8_t *track, const char *s, int n);
  * length-prefixed UTF-16 text "1.3". Its only caller, 0x1e8a94, does not use a return value. */
 void fw_version_format(uint16_t *text);
 
+/* Album art (this experiment's disassembly; README.md, "Album art"). The loader 0xb4a64 loads
+ * iPod_Control\Artwork\ArtworkDB with 0xa1ff0 (from 0xb4b70, before the iTunesDB parse): it
+ * deletes the artwork library the music library object holds at +0xd2c, builds and parses a new
+ * one and, when that succeeds, makes it the one in use at +0xd14 (index 2 of the libraries at
+ * +0xd0c; every reader checks it for 0, the state without an ArtworkDB). The track parser 0xd7888
+ * keeps a track's dbid (mhit + 0x70) at +0x108 and turns has-artwork (mhit + 0xa4 == 1) into bit 6
+ * of its flags at +0x1c, all HasArtwork() (0x21bf84) reads. */
+void fw_art_load(void *music_library);
+#define FW_LIB_ART        0xd14u
+#define FW_TRACK_FLAGS    0x1cu
+#define FW_TRACK_HAS_ART  0x40u
+#define FW_TRACK_DBID     0x108u
+
 #endif
