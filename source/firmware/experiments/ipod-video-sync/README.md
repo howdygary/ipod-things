@@ -6,11 +6,13 @@ extension loader or `/Revision` folder: a small, guarded change to Apple's firmw
 iPod Video (5th generation, package 13) runs foldersync's `libsync` before Apple loads the
 music database.
 
-**Status: emulator only.** Nothing here has run on an iPod. Do not install it on a device
-without a separate decision and the backup and recovery steps in
-[`../ipod-video-marker/HANDOFF.md`](../ipod-video-marker/HANDOFF.md). Apple's firmware bytes are
-never in this repository; the recipe patches a firmware image you supply, into a folder outside
-the Git worktree.
+**Status: running on one iPod.** The build `82bcfc6a…` has been on the owner's 5G since 2026-12-18,
+installed with the [hardware toolkit](../ipod-video-hardware/MACOS.md): About shows `1.3 GaryOS`,
+the first start seeded the database, three generic tracks copied into `Music` were listed after
+ejecting, and an MP3 played. Install it on any other device only with the backup, plan approval and
+recovery steps in [`../ipod-video-hardware/HANDOFF.md`](../ipod-video-hardware/HANDOFF.md). Apple's
+firmware bytes are never in this repository; the recipe patches a firmware image you supply, into a
+folder outside the Git worktree.
 
 ## What it does
 
@@ -227,6 +229,12 @@ what a large library costs every start and every eject.
 Requires Node.js, LLVM-MinGW (`clang`, `ld.lld`, `llvm-objcopy`, `llvm-nm`, `llvm-readelf`,
 `llvm-objdump`) and, for the emulator, the setup in the marker experiment's README.
 
+The installed build, `82bcfc6a…` (7,663,616 bytes), is this folder and `extensions/foldersync` at
+commit `fa47102` (branch `howdygary-ipod-video-hardware-toolkit`), built with LLVM-MinGW 20261020
+(LLVM 23.1.4). Its macOS universal release gives the same bytes. The build compiles foldersync's
+`libsync.c` in, so a newer foldersync (RevisionOS v1.80.0's, on `main` and the branches from it)
+gives a different, untested build (`178bc0da…`).
+
 ```powershell
 $exp = '.\source\firmware\experiments\ipod-video-sync'
 node --test "$exp\build.test.mjs" "$exp\stream.test.mjs"
@@ -327,10 +335,11 @@ not measured) for a 5.5G, and both mean 512-byte sectors.
 
 ## Not done
 
-- Any hardware test, and the install method for this OSOS (the marker experiment's handoff
-  covers the firmware-partition write and recovery; this image is larger and moves `rsrc`).
-- The reload after disk mode is not exercised in the emulator (no USB host there); `vs_usb_hook`
-  is checked by disassembly only.
+- Hardware beyond the first install's checks (above, and in
+  [`../ipod-video-hardware/MACOS.md`](../ipod-video-hardware/MACOS.md)): AAC and Apple Lossless
+  playback, a real library and its "Updating Library" time.
+- The reload after disk mode is not exercised in the emulator (no USB host there). On the owner's
+  iPod, tracks copied over USB were listed after ejecting, without a reset.
 - A rename or delete made in a card reader, with nothing written, waits for the eighth start, the
   next disk-mode session or the next write.
 - Libraries past about 22,000 tracks: the update's scratch runs out. A larger share of the free

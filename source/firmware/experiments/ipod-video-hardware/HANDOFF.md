@@ -2,62 +2,69 @@
 
 GaryOS is Apple's firmware 1.3 for the 5G iPod Video (package 13) plus the
 [music folder sync](../ipod-video-sync/README.md), with Settings > About showing `1.3 GaryOS`.
-This toolkit installs it on the owner's iPod and undoes it. **Everything here is rehearsed on
-emulator and lab drive images only; nothing has been read from or written to a real iPod.** The
-owner's own steps are [`OWNER-CHECKLIST.md`](OWNER-CHECKLIST.md); tool details and guards are in
+This toolkit installs it on the owner's iPod and undoes it. **GaryOS has been on the owner's iPod
+since 2026-12-18, installed from a Mac:** how, and the results, are in [`MACOS.md`](MACOS.md).
+Before that, everything was rehearsed on emulator and lab drive images only. The owner's own steps
+on Windows are [`OWNER-CHECKLIST.md`](OWNER-CHECKLIST.md); tool details and guards are in
 [`README.md`](README.md).
 
 ## Kickoff prompt for an agent on the owner's machine
 
 > Read `source/firmware/experiments/ipod-video-hardware/HANDOFF.md` on branch
-> `howdygary-ipod-video-hardware-toolkit`, then `OWNER-CHECKLIST.md`. Walk me through part 1
-> (H1 to H3) if it isn't done, then part 2. Open the iPod read-only until I approve the plan that
-> H4 prints. Write nothing else, and stop at any failed check.
+> `howdygary-ipod-update`, then `OWNER-CHECKLIST.md` (Windows) or `MACOS.md` (Mac). Walk me
+> through part 1 (H1 to H3) if it isn't done, then part 2. Open the iPod read-only until I approve
+> the plan that H4 prints. Write nothing else, and stop at any failed check.
 
 ## Rules
 
 1. Only `write-sectors.mjs` writes to the iPod, only with a plan the owner approved, and only after
-   its check (without `--write`) passed on the connected iPod.
-2. Never format or initialize the iPod's disk; cancel any Windows prompt offering to. Never use
-   iTunes Restore or Update, write the NOR flash, run Rockbox's `ipodpatcher` or the RevisionOS
-   installer.
+   its check (without `--write`) passed on the connected iPod. The one exception is the conversion
+   from Mac format in [`MACOS.md`](MACOS.md), which erases the music volume and needs the owner's
+   separate approval.
+2. Apart from that conversion, never format or initialize the iPod's disk; cancel any Windows or
+   Finder prompt offering to. Never use iTunes or Finder Restore or Update, write the NOR flash, run
+   Rockbox's `ipodpatcher` or the RevisionOS installer.
 3. If any check prints `Stopped:` or a value below is unexpected, stop and report it. Don't work
    around it, and don't add `--allow-partition-table` or `--allow-2048-sectors` on your own.
-4. Private files stay in `%USERPROFILE%\ipod-backup` and its second copy: never in the repository,
-   on the iPod, or uploaded. Reports carry no serial number, iPod name or user paths.
+4. Private files stay in `%USERPROFILE%\ipod-backup` (`~/ipod-backup` on a Mac) and its second
+   copy: never in the repository, on the iPod, or uploaded. Reports carry no serial number, iPod
+   name or user paths.
 
-## The target iPod (owner-reported, unverified)
+## The target iPod (measured 2026-12-18)
 
-Rear A1136, About model PA002LL (an original 30 GB 5G, normally 32 MB of RAM), Apple software 1.3,
-stock firmware. The drive was replaced by a flash adapter of about 128 GB. Expected, not yet seen:
-**512-byte sectors** (firmware 1.3 picks 2048 only on 5.5G hardware, and the 5G's IPSW-13 layout
-only works at 512), Windows (FAT32) format, and partition 0 either exactly as long as its images
-(then the plan grows it) or larger, with a hibernation area after `aupd` (then the plan moves
-`rsrc`). Part 1 measures all of this.
+Rear A1136, About model PA002LL (an original 30 GB 5G), Apple software 1.3, with a flash adapter in
+place of the drive. Measured from macOS: **512-byte sectors**, 256,060,514,304 bytes (not the
+128 GB reported earlier), OSOS `f7b7670b…` (package 13) and a `hibe` entry with a 32 MiB area, so
+32 MB of RAM. It was **Mac-formatted**: APM, Apple's firmware partition at sector 63 (64 MiB: the
+images, the hibernation area and old data, with no blank run near the 5 MiB GaryOS needs), then
+HFS+. With the owner's approval it was converted to Windows format: partition 0 (type `0x00`) at
+sector 63, now 72 MiB, and FAT32 from sector 147,456. GaryOS went in with the "move rsrc" plan.
+Details are in [`MACOS.md`](MACOS.md).
 
 ## Part 1: read-only (H1 to H3)
 
-**Mac-format exception:** H2/H3 now support bounded APM with native HFS/HFS+/HFSX for read-only
-backup and firmware inspection. Use the same commands, keep the backup private and make the
+**Mac-format iPods:** H2/H3 support bounded APM with native HFS/HFS+/HFSX for read-only backup and
+firmware inspection, verified on the owner's iPod from macOS. Keep the backup private and make the
 second copy. The report must identify `partitionMap.scheme: "APM"` and
-`installation.supported: false`. Stop before H4: no Mac install, restore, repartitioning or
-conversion is supported by this toolkit. The current GaryOS music-sync build is FAT32-specific.
-APM read-only support has synthetic regression coverage, not a successful real-device backup.
+`installation.supported: false`: the GaryOS music sync is FAT32-specific, and the planner and
+writer refuse APM dumps. Stop before H4 unless the owner approves erasing the music volume; then
+convert to Windows format as in [`MACOS.md`](MACOS.md), back up again, and continue with Part 2.
 
 ### Continuing on macOS (read-only)
 
-The Mac-support changes are on `howdygary-part-1-test`, not `main`. With Git and Node.js 20+
-available, clone that branch:
+The Mac support and this record are on `howdygary-ipod-update` (which includes
+`howdygary-part-1-test`), not `main`. With Git and Node.js 20+ available, clone that branch:
 
 ```sh
-git clone --branch howdygary-part-1-test https://github.com/howdygary/ipod-things.git
+git clone --branch howdygary-ipod-update https://github.com/howdygary/ipod-things.git
 cd ipod-things
 hw="$PWD/source/firmware/experiments/ipod-video-hardware"
-node --test "$hw/dump-head.test.mjs" "$hw/inspect-head.test.mjs" "$hw/make-plan.test.mjs" "$hw/write-sectors.test.mjs"
+node --test "$hw/dump-head.test.mjs" "$hw/inspect-head.test.mjs" "$hw/make-plan.test.mjs" "$hw/write-sectors.test.mjs" "$hw/apm-to-mbr.test.mjs"
 ```
 
-Connect the iPod in Disk Mode. Cancel any offer to initialize, erase or restore it. Find its
-**external physical** disk, not a mounted partition or the Mac's internal disk:
+Pause Finder's iPod agent first ([`MACOS.md`](MACOS.md)): otherwise it ejects the iPod about 15
+seconds after it appears. Connect the iPod in Disk Mode. Cancel any offer to initialize, erase or
+restore it. Find its **external physical** disk, not a mounted partition or the Mac's internal disk:
 
 ```sh
 diskutil list external physical
@@ -86,7 +93,8 @@ node "$hw/inspect-head.mjs" "$HOME/ipod-backup/ipod-head-apm.img"
 ```
 
 The device is opened with `r` only. `--device` relies on the operator's disk selection and
-geometry; macOS enumeration is not automated. Raw access on macOS is not yet verified.
+geometry; macOS enumeration is not automated. Raw access works under `sudo` on macOS 15 (the
+owner's iPod, 2026-12-18).
 Stop at any `Stopped:` message; never reuse an existing dump filename or override a failed guard.
 Success requires `both reads match`, `layoutUnderstood: true` and no `problems`. Unknown OSOS or
 package 25 still stops the GaryOS install path even if the backup succeeds. Make a second copy
@@ -94,10 +102,10 @@ of both `.img` and `.img.json` on separate storage and verify its SHA-256 agains
 `head.sha256` in the record. The backup contains private Apple firmware and potentially a
 hibernation memory snapshot; do not commit, upload or send it.
 
-For APM, `installation.supported` must be `false`: do not proceed to H4/H5, erase/convert the
-disk, or use the Classic RevisionOS installer. Next development work is HFS-aware GaryOS
-filesystem/music sync and a separately validated APM install/undo plan, not merely removing
-the current planner's refusal.
+For APM, `installation.supported` must be `false`: do not proceed to H4/H5 on that disk or use the
+Classic RevisionOS installer. The way forward is the owner-approved conversion in
+[`MACOS.md`](MACOS.md). Installing on HFS itself would need an HFS-aware GaryOS sync and a
+separately validated APM install and undo plan, not merely removing the planner's refusal.
 
 ### Continuing on Windows (read-only)
 
@@ -127,14 +135,17 @@ hibernation area, about 203 empty sectors before the music volume. Send the coor
 ## Part 2: install (H4 to H6)
 
 **Setup** (checklist section 6): `git pull --ff-only` in the clone, then LLVM-MinGW
-23.1.4-20261020 by winget, and check `clang --version`. No Rust, emulator or iTunes.
+23.1.4-20261020 by winget, and check `clang --version`. No Rust, emulator or iTunes. On a Mac,
+LLVM-MinGW 20261020's macOS universal release gives the same bytes ([`MACOS.md`](MACOS.md)).
 
 **H4: build and plan, offline.** Checklist sections 7 and 8.
 
 - `iPod_13.1.3.ipsw` must hash to `66AAD071…6CB7`, its OSOS to `F7B7670B…6EA7`, and the GaryOS
   build's `osos-vsync.bin` to
   `82BCFC6A378215F57EE282AE8D79725F8A9E9A1C91254507F19833673CA4E7D4` (7,663,616 bytes). A
-  different build hash means a different compiler or source; stop.
+  different build hash means a different compiler or source; stop. Build from commit `fa47102`
+  (`howdygary-ipod-video-hardware-toolkit`): branches on a newer `main`, this one included, carry
+  RevisionOS v1.80.0's foldersync, which the build compiles in, and give `178bc0da…`.
 - `make-plan.mjs --expect-osos-sha256 82bcfc6a…e7d4` (full value in checklist section 8) repeats
   that check, re-verifies that the build changes Apple's code only at its six reported words,
   picks where things go, and reads every stage back. 2048-byte sectors need
@@ -161,12 +172,15 @@ something: make a fresh dump under a new name (`ipod-head-2.img`) and a new plan
 plan approved. Then `--write` (plus `--allow-partition-table` for a shift plan): it writes in the
 plan's order (free space first, the firmware directory last in each stage, LBA 0 last), reads
 every sector back, and compares the whole head with the plan's result. Eject, unplug, reset with
-Menu + Select.
+Menu + Select. On a Mac: `write-sectors.mjs --device /dev/rdiskN --sector-size 512 --disk-bytes N`
+under `sudo`, with Finder's iPod agent paused ([`MACOS.md`](MACOS.md)).
 
 **H6: check.** Checklist section 10: About shows `1.3 GaryOS`; an old song plays; menus work; two
 more resets; a folder copied into `Music` appears in Music > Songs after ejecting and plays. Report
 anything else, including how long "Updating Library" showed. The owner decides whether to keep
-GaryOS.
+GaryOS. First result, on the owner's converted (so empty) iPod: About shows `1.3 GaryOS`, three
+generic tracks copied into `Music` were listed after ejecting, and an MP3 played
+([`MACOS.md`](MACOS.md) has the rest).
 
 **Undo** (checklist "Undo"): `write-sectors.mjs ... --restore`, then `--restore --write`. It
 accepts every planned sector in any state the plan passes through, so it also undoes an interrupted
@@ -176,24 +190,28 @@ set); the restore keeps those and says so. Every other byte must match the dump 
 Expected: About shows `1.3`.
 
 **Recovery** (checklist "If the iPod doesn't start"): reset, then Disk Mode (Select + Play/Pause at
-the Apple logo), connect, Undo. Disk Mode runs from the NOR flash, which nothing here writes; it is
-not yet verified on this unit. Last resort only with the owner: iTunes Restore, which erases the
-iPod and may fail with a flash adapter.
+the Apple logo), connect, Undo. Disk Mode runs from the NOR flash, which nothing here writes; on the
+owner's iPod it served the backups, the conversion and the install, though its USB link resets under
+sustained transfers. Last resort only with the owner: iTunes or Finder Restore, which erases the
+iPod (Finder's brings back the Mac format) and may fail with a flash adapter.
 
 ## Open risks
 
-- **The real layout.** iTunes' layout on this iPod (partition 0's size, a hibernation entry, the
-  gap before the music volume) has not been seen. `inspect-head.mjs` stops on anything it does not
-  understand, and both strategies the plan can pick were boot-rehearsed.
-- **Sector size.** 512 is expected. 2048 is supported, rehearsed with boots on a 2048-byte drive
-  with the 5.5G hardware setting, and gated by `--allow-2048-sectors`; a real 5.5G runs Apple's
-  package 25, which this build does not accept. Whether the NOR's Disk Mode reports the same sector
-  size as the running firmware is unverified; if it differs, `write-sectors.mjs` refuses and Undo
-  must run with the firmware booted.
-- **The flash adapter.** Unknown model. The dump reads twice and every write is read back, so a
-  flaky adapter stops rather than corrupts. Unwritten space that reads as `0xFF` counts as free.
-- **Disk format.** Mac-formatted (HFS+) iPods are not supported; they stop in H2.
+- **The real layout.** Seen on the owner's iPod: Mac format, with no room for GaryOS until the
+  conversion. Other iPods may differ; `inspect-head.mjs` stops on anything it does not understand,
+  and both strategies the plan can pick were boot-rehearsed.
+- **Sector size.** 512 on the owner's 5G, as reported in Disk Mode and accepted by the running
+  firmware. 2048 is supported, rehearsed with boots on a 2048-byte drive with the 5.5G hardware
+  setting, and gated by `--allow-2048-sectors`; a real 5.5G runs Apple's package 25, which this
+  build does not accept.
+- **The flash adapter.** Unknown model, 256 GB. In Disk Mode its USB link times out under sustained
+  transfers ([`MACOS.md`](MACOS.md)); the double reads and read-backs turned that into delays, not
+  errors. Connected normally it is fast and clean. Unwritten space that reads as `0xFF` counts as
+  free.
+- **Disk format.** Mac-formatted (HFS+) iPods stop in H2/H4; converting them erases the music
+  volume ([`MACOS.md`](MACOS.md)).
 - **Apple's bootloader** checks the OSOS checksum on a real boot; the emulator skips it. The plan
-  sets length and checksum like Apple's directory and iPod5.5Firm's flasher do.
-- **AAC and Apple Lossless playback**, the reload after disk mode and large libraries on this
-  hardware are untested (see the sync README).
+  sets length and checksum like Apple's directory and iPod5.5Firm's flasher do, and the owner's
+  iPod booted the result.
+- **AAC and Apple Lossless playback** and large libraries are untested on hardware (see the sync
+  README). The reload after a USB session worked: songs copied in appeared after ejecting.

@@ -1,9 +1,10 @@
 # iPod Video hardware toolkit (experimental)
 
 Tools for the first on-device test of GaryOS: Apple's iPod Video firmware 1.3 with the
-[music folder sync](../ipod-video-sync/README.md) added. **Rehearsed on emulator and lab drive
-images only; nothing here has touched a real iPod.** Start with [`HANDOFF.md`](HANDOFF.md) (agent)
-or [`OWNER-CHECKLIST.md`](OWNER-CHECKLIST.md) (owner).
+[music folder sync](../ipod-video-sync/README.md) added. Rehearsed on emulator and lab drive images,
+then **installed on the owner's iPod on 2026-12-18 from a Mac** ([`MACOS.md`](MACOS.md)). Start
+with [`HANDOFF.md`](HANDOFF.md) (agent) or [`OWNER-CHECKLIST.md`](OWNER-CHECKLIST.md) (owner, on
+Windows).
 
 | Step | Tool | What it does |
 |---|---|---|
@@ -11,6 +12,7 @@ or [`OWNER-CHECKLIST.md`](OWNER-CHECKLIST.md) (owner).
 | H3 | `inspect-head.mjs` | Layout, firmware identity, hibernation area and free space of a dump |
 | H4 | `make-plan.mjs` | Puts the build into a copy of the dump and lists every sector that changes |
 | H5 | `write-sectors.mjs` | Checks, then writes the plan; `--restore` undoes it |
+| Mac format only | `apm-to-mbr.mjs` | Builds a Windows-format disk start from a Mac-format dump, and finds the end of a fresh FAT32 image's structures ([`MACOS.md`](MACOS.md)) |
 
 ## Mac-formatted iPods: read-only support
 
@@ -35,13 +37,16 @@ The only reads inside the data partition are a bounded volume-header probe (2048
 
 `inspect-head.mjs` reports the map type, filesystem and firmware images. Its independent marker
 tool cross-check is explicitly unavailable for APM. **This is not HFS filesystem access, a music
-backup, a Windows-format conversion, or GaryOS installation support.** GaryOS's current music
-sync and write planner require MBR/FAT32. Mac dumps are refused by the planner and writer even
-with override flags; do not install the FAT32-specific build onto an HFS volume.
+backup, or GaryOS installation support.** GaryOS's current music sync and write planner require
+MBR/FAT32. Mac dumps are refused by the planner and writer even with override flags; do not install
+the FAT32-specific build onto an HFS volume. The way from Mac format to an install is a conversion to
+Windows format that erases the music volume: `apm-to-mbr.mjs` and the steps in
+[`MACOS.md`](MACOS.md), only with the owner's approval.
 
 Format references: [Rockbox's iPod partition reader](https://github.com/Rockbox/rockbox/blob/master/utils/ipodpatcher/ipodpatcher.c)
 and [Apple TN1150](https://developer.apple.com/library/archive/technotes/tn/tn1150.html).
-APM coverage uses synthetic drives only; real-iPod APM backup remains unverified.
+APM coverage uses synthetic drives and one real iPod: the owner's, backed up from macOS with
+`--device /dev/rdiskN` on 2026-12-18.
 
 Shared code: `disk-head.mjs` (byte sources, MBR, FAT32 and firmware-header checks, Windows disk
 identification, output guards), `firmware-layout.mjs` (the firmware partition's directory, image
@@ -57,7 +62,8 @@ Real iPods differ:
 - **Sector size.** Apple's firmware 1.3 picks its logical sector size from the hardware: 2048 bytes
   only on 5.5G hardware (Gestalt `0x000B0011` or later), 512 on the original 5G (`0x000B0005`), as
   the port session traced in OSOS (`0x2657c8`). A 5G such as the PA002LL therefore most likely
-  reports 512-byte sectors, and its IPSW-13 layout only works at 512. ipodpatcher's
+  reports 512-byte sectors, and its IPSW-13 layout only works at 512; the owner's does, in Disk
+  Mode on a Mac. ipodpatcher's
   `Sector size is 2048 bytes` logs
   ([ipodloader2's install guide](https://github.com/crozone/ipodloader2/blob/master/docs/INSTALL.md))
   call 5G and 5.5G alike "Video (aka 5th Generation)", and Rockbox's iPod Video configuration sets
@@ -70,7 +76,8 @@ Real iPods differ:
   every image they move or resize.
 - **Partition size.** The emulator's authors found partition 0 on a real iPod exactly as long as
   its images, with the music volume at 16 MiB; iPod5.5Firm measured firmware partitions of 64 MiB,
-  about 125 MiB and 192 MiB. The dump limit is 256 MiB.
+  about 125 MiB and 192 MiB. The owner's Mac-formatted 5G had 64 MiB: its images, a 32 MiB
+  hibernation area and old data, with no blank run near 5 MiB. The dump limit is 256 MiB.
 - **Hibernation.** iPod5.5Firm found a `hibe` image after `aupd` on a real 5.5G and showed the
   iPod's start code can clear its directory entry while the stale image stays
   ([re/hibernation-restore.md](https://github.com/TheFauxDreamer/iPod5.5Firm/blob/main/re/hibernation-restore.md)).
@@ -119,6 +126,18 @@ Anything else stops with "Not enough room" and the reasons.
 `inspect-head.mjs` checks the dump against its record (size, SHA-256, partition table) and prints a
 report without paths. It also includes `virtual-disk.mjs`'s own inspection as a cross-check.
 
+`apm-to-mbr.mjs` never opens a device; it writes one new file (outside the Git worktree, never
+replacing anything) or prints a number. It:
+
+- requires a Mac-format dump that matches its record, 512-byte sectors and Apple's firmware header;
+- puts the FAT32 partition on a whole MiB after Apple's firmware partition, within the 256 MiB the
+  toolkit reads and the disk's end, and copies that partition byte for byte to the same sector;
+- zeros the APM map and everything it adds, and reads its MBR back as an iPod's before returning;
+- with `--fat32-end`, requires the image's MBR and FAT32 boot sector to agree (hidden sectors, length),
+  the root directory to be the first cluster, both FATs to be identical with nothing allocated past
+  the root directory, and that directory to hold at most a volume label: a volume that was mounted
+  or written is refused, since its new clusters would be missing from the cut.
+
 `make-plan.mjs` stops unless:
 
 - the dump matches its record, its MBR is a Windows-formatted iPod's and its layout is understood;
@@ -160,7 +179,7 @@ and `lba0-original.bin` when needed.
 
 ```powershell
 $hw = '.\source\firmware\experiments\ipod-video-hardware'
-node --test "$hw\dump-head.test.mjs" "$hw\inspect-head.test.mjs" "$hw\make-plan.test.mjs" "$hw\write-sectors.test.mjs"
+node --test "$hw\dump-head.test.mjs" "$hw\inspect-head.test.mjs" "$hw\make-plan.test.mjs" "$hw\write-sectors.test.mjs" "$hw\apm-to-mbr.test.mjs"
 ```
 
 Synthetic drives in both sector sizes cover:
@@ -182,6 +201,12 @@ Synthetic drives in both sector sizes cover:
   hibernation area changing between steps, the iPod rewriting its own directory fields, and restore
   after a write interrupted before or after either stage's directory write or torn inside a
   2048-byte sector.
+- **Mac-format conversion:** a Mac dump becomes an MBR head with the firmware unchanged and the
+  added space free, which the toolkit then dumps and inspects as a Windows-format iPod it can plan
+  for; tampered and Windows-format dumps, 2048-byte sectors and FAT32 starts that are not whole MiB,
+  inside the firmware partition or past the disk are refused; the cut ends after an empty FAT32's
+  root directory, and used clusters, entries in the root directory, a moved root directory, a wrong
+  hidden-sector count or differing FATs are refused.
 
 ## Rehearsal
 
@@ -203,6 +228,13 @@ Each run uses a copy of a drive image as the "iPod":
 | The port session's 2048-byte drive (`drive-2048.mjs`, 5.5G hardware via `--rdval=0x4001591c=0x000b0011`): image base 0x800, 64 MiB partition 0, 32 MB `hibe` | Move `rsrc`: 2,233 sectors (4.4 MiB), no LBA 0, with `--allow-2048-sectors` | About: `1.3 GaryOS`. Synced 3 tracks; Songs listed them. The player stalled at 0:00 with this library; with one folder name a character longer, one MP3 played to its end and the next advanced. Restore byte-identical; About: `1.3` |
 
 The F2 build (`2a06a6ca…`) passed the same three rehearsals earlier, playing an MP3 on each.
+
+On the owner's iPod (real hardware, 2026-12-18, from macOS): converted from Mac format first, then
+rehearsed on a sparse, iPod-sized copy of the converted layout (move `rsrc`, 8,843 sectors, no LBA 0;
+write and restore byte-identical), then installed with the same plan. About: `1.3 GaryOS`. Batch 1
+of `make-samples.mjs` copied into `Music` was listed after ejecting, and an MP3 played. Details,
+including the Disk Mode USB resets the double reads and read-backs absorbed, are in
+[`MACOS.md`](MACOS.md).
 
 Emulator caveat (from the F2 report): the emulator's player sometimes stalls at 0:00 depending on
 where files sit on the drive and in memory, whatever the firmware. Here a moved FSInfo hint, a

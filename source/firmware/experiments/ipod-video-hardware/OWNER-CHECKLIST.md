@@ -12,13 +12,18 @@ folder on the iPod show up in its Music menus, without iTunes. Settings > About 
 You need Windows 10 or 11, the iPod and its USB cable, a USB stick or external drive for a second
 copy of the backup, and about 15 minutes per part.
 
+**Status:** GaryOS has been on the owner's iPod since 2026-12-18, installed from a Mac:
+[`MACOS.md`](MACOS.md) has those steps, the results, how to add music and how to undo it. This
+checklist is the Windows way to do the same.
+
 ## Part 1
 
 Mac-formatted iPods can now use Part 1's read-only backup and inspection if they have a supported
 Apple Partition Map and native HFS/HFS+/HFSX volume. Windows may not show them in File Explorer.
 Cancel any format/initialize prompt. **For a Mac dump, stop after Part 1:** Part 2 requires
-MBR/FAT32 and cannot install GaryOS on HFS or convert the disk. The report says
-`installation.supported: false`. The head backup does not include your music or photos.
+MBR/FAT32 and cannot install GaryOS on HFS. The report says `installation.supported: false`.
+Converting to Windows format erases your music; it is done from a Mac, only if you approve it, as
+in [`MACOS.md`](MACOS.md). The head backup does not include your music or photos.
 
 ### 1. Prepare (no commands)
 
@@ -128,7 +133,9 @@ The compiler is pinned so your GaryOS is byte-for-byte the one that was tested.
 
 ### 7. Build GaryOS (the iPod can stay unplugged)
 
-This downloads Apple's iPod Video 1.3 update from Apple and checks it, then builds GaryOS from it:
+This downloads Apple's iPod Video 1.3 update from Apple and checks it, then builds GaryOS from it.
+Build in the `howdygary-ipod-video-hardware-toolkit` clone from step 3: branches on a newer `main`
+carry a newer foldersync, which the build compiles in, and give a different hash.
 
 ```powershell
 $fw = "$HOME\ipod-backup\garyos"
