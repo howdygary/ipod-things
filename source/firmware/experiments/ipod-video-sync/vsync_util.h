@@ -137,4 +137,41 @@ static uint32_t vs_dos_time(uint16_t date, uint16_t time)
     return days * 86400u + (time >> 11) * 3600u + ((time >> 5) & 63u) * 60u + (time & 31u) * 2u;
 }
 
+/* One element of vs_msort: words when it can (the sort arrays are word-aligned). */
+static void vs_elcpy(unsigned char *d, const unsigned char *s, size_t n)
+{
+    if (!(n & 3u) && !(((uintptr_t)d | (uintptr_t)s) & 3u)) {
+        uint32_t *dw = (uint32_t *)(void *)d;
+        const uint32_t *sw = (const uint32_t *)(const void *)s;
+        for (n >>= 2; n; n--) *dw++ = *sw++;
+    } else {
+        while (n--) *d++ = *s++;
+    }
+}
+
+/* Bottom-up merge sort of n elements of `size` bytes at b, with t (as large) as the other half
+ * of the ping-pong; stable. Returns the buffer holding the result (b or t). About half the
+ * comparisons of a heapsort: the sort indexes are the costliest part of writing a database. */
+static void *vs_msort(void *base, void *tmp, size_t n, size_t size, int (*cmp)(const void *, const void *))
+{
+    unsigned char *b = base, *t = tmp, *x;
+    size_t w, i, j, k, lo, mid, hi;
+    for (w = 1; w < n; w *= 2) {
+        for (lo = 0; lo < n; lo += 2 * w) {
+            mid = lo + w < n ? lo + w : n;
+            hi = lo + 2 * w < n ? lo + 2 * w : n;
+            if (mid == hi || cmp(b + (mid - 1) * size, b + mid * size) <= 0) {
+                vs_elcpy(t + lo * size, b + lo * size, (hi - lo) * size);
+                continue;
+            }
+            for (i = lo, j = mid, k = lo; k < hi; k++) {
+                const unsigned char *s = (j >= hi || (i < mid && cmp(b + i * size, b + j * size) <= 0)) ? b + i++ * size : b + j++ * size;
+                vs_elcpy(t + k * size, s, size);
+            }
+        }
+        x = b; b = t; t = x;
+    }
+    return b;
+}
+
 #endif

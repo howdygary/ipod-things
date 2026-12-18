@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 // Writes small, generic, silent sample tracks for the iPod Video music sync tests:
 // MPEG-1 Layer III files with ID3v2.3 tags and AAC-LC .m4a files with iTunes-style tags.
-//   node make-samples.mjs OUT_DIR [--batch 1|2]
-// Batch 1 is the first library, batch 2 the files added for the incremental-sync test.
+//   node make-samples.mjs OUT_DIR [--batch 1|2|unicode | --large N [--from K] [--varied]]
+// Batch 1 is the first library, batch 2 the files added for the incremental-sync test, batch
+// unicode names beyond ASCII. --large makes N one-frame MP3s in 10-track albums, numbered from K;
+// with --varied their names are generic words of different lengths (up to 2,000 artists and
+// albums) instead of "Sample Artist 0001", the worst case for Apple's library load.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -15,6 +18,13 @@ const BATCHES = {
   2: [
     { file: 'Demo Group/Demo Record/01 Demo Song.m4a', title: 'Demo Song', artist: 'Demo Group', album: 'Demo Record', track: [1, 2], seconds: 6 },
     { file: 'Demo Group/Demo Record/02 Demo Song Two.mp3', title: 'Demo Song Two', artist: 'Demo Group', album: 'Demo Record', track: [2, 2], seconds: 4 },
+  ],
+  // names beyond ASCII: accented Latin, Cyrillic and Japanese (generic words: sample, album, song)
+  unicode: [
+    { file: 'Café Échantillon/Été Album/01 Señor Canción.mp3', title: 'Señor Canción', artist: 'Café Échantillon', album: 'Été Album', track: [1, 2], seconds: 4 },
+    { file: 'Café Échantillon/Été Album/02 Über Straße.mp3', title: 'Über Straße', artist: 'Café Échantillon', album: 'Été Album', track: [2, 2], seconds: 4 },
+    { file: 'Образец/Альбом/01 Песня.mp3', title: 'Песня', artist: 'Образец', album: 'Альбом', track: [1, 1], seconds: 4 },
+    { file: 'サンプル/アルバム/01 うた.mp3', title: 'うた', artist: 'サンプル', album: 'アルバム', track: [1, 1], seconds: 4 },
   ],
 };
 
@@ -85,16 +95,43 @@ const out = process.argv[2];
 const bi = process.argv.indexOf('--batch');
 const li = process.argv.indexOf('--large');
 let batch = BATCHES[bi > 0 ? process.argv[bi + 1] : '1'];
+
+/* --varied names for album a and track i: 2,000 distinct artists and albums (20 x 25 x 4) of
+ * generic words, without numbered look-alikes; titles end in the track's number. */
+function variedNames(a, i) {
+  const A = ['Amber', 'Quiet', 'Northern', 'Velvet', 'Golden', 'Hollow', 'Silver', 'Wild', 'Bright', 'Lonely',
+    'Crimson', 'Electric', 'Gentle', 'Paper', 'Distant', 'Frozen', 'Hidden', 'Little', 'Midnight', 'Open'];
+  const B = ['Harbor', 'Fields', 'Lights', 'Rivers', 'Echo', 'Garden', 'Signal', 'Avenue', 'Season', 'Mountain',
+    'Window', 'Engine', 'Shore', 'Parade', 'Forest', 'Machine', 'Valley', 'Thunder', 'Island', 'Station', 'Kite',
+    'Orchard', 'Lantern', 'Meadow', 'Circuit'];
+  const C = ['Song', 'Waltz', 'Theme', 'Interlude', 'Dance', 'Lullaby', 'Anthem', 'Reprise', 'Prelude', 'March',
+    'Ballad', 'Hymn', 'Overture', 'Serenade', 'Rhapsody'];
+  const S = ['', ' Band', ' Trio', ' Collective'], V = ['', ' (Live)', ' (Deluxe)', ' Sessions'];
+  const pick = (list, k) => list[k % list.length];
+  const g = Math.floor(a / 500) % 4, r = a % 500;
+  return {
+    artist: `${pick(A, r)} ${pick(B, Math.floor(r / 20))}${S[g]}`,
+    album: `${pick(B, r)} of ${pick(A, Math.floor(r / 25))}${V[g]}`,
+    title: `${pick(C, i * 7 + a)} for ${pick(B, i * 5 + 1)}${i % 4 ? '' : ' and ' + pick(A, i)} ${i + 1}`,
+  };
+}
 if (li > 0) {
   // N one-frame MP3s in 10-track albums, for memory and timing measurements
   const n = Number(process.argv[li + 1]);
+  const fi = process.argv.indexOf('--from'), from = fi > 0 ? Number(process.argv[fi + 1]) / 10 : 0;
+  const varied = process.argv.includes('--varied');
   batch = Array.from({ length: n }, (_, i) => {
-    const a = String(Math.floor(i / 10) + 1).padStart(4, '0'), t = (i % 10) + 1;
-    return { file: `Sample Artist ${a}/Sample Album ${a}/${String(t).padStart(2, '0')} Sample Track ${t}.mp3`,
-      title: `Sample Track ${t}`, artist: `Sample Artist ${a}`, album: `Sample Album ${a}`, track: [t, 10], seconds: 0.03 };
+    const a = Math.floor(i / 10) + from, t = (i % 10) + 1;
+    if (varied) {
+      const v = variedNames(a, i);
+      return { file: `${v.artist}/${v.album}/${String(t).padStart(2, '0')} ${v.title}.mp3`, ...v, track: [t, 10], seconds: 0.03 };
+    }
+    const s = String(a + 1).padStart(4, '0');
+    return { file: `Sample Artist ${s}/Sample Album ${s}/${String(t).padStart(2, '0')} Sample Track ${t}.mp3`,
+      title: `Sample Track ${t}`, artist: `Sample Artist ${s}`, album: `Sample Album ${s}`, track: [t, 10], seconds: 0.03 };
   });
 }
-if (!out || !batch) { console.error('usage: node make-samples.mjs OUT_DIR [--batch 1|2 | --large N]'); process.exit(2); }
+if (!out || !batch) { console.error('usage: node make-samples.mjs OUT_DIR [--batch 1|2|unicode | --large N [--from K] [--varied]]'); process.exit(2); }
 for (const t of batch) {
   const p = path.join(out, ...t.file.split('/'));
   fs.mkdirSync(path.dirname(p), { recursive: true });
