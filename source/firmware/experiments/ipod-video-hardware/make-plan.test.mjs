@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { sha256 } from './disk-head.mjs';
+import { readFirmwareLayout } from './firmware-layout.mjs';
+import { dumpOf, patchedOsos, syntheticDrive, syntheticMacDrive } from './fixtures.mjs';
+import { makePlan } from './make-plan.mjs';
+
+const synthetic = stock => ({ baselineSha256: sha256(stock), createdAt: 'test' });
+
+test('moves rsrc into free space; aupd, the hibernation area and the partition table stay put', () => {
+    for (const sectorSize of [512, 2048]) {
+        const fixture = syntheticDrive({ sectorSize, hibe: 0x2000, slackBytes: 0x4000 });
+        const { dump, record } = dumpOf(fixture);
+        const { stock, patched, report } = patchedOsos(fixture);
+        const { plan, final } = makePlan(dump, record, patched, { report, allow2048: true, ...synthetic(stock) });
+        assert.equal(plan.strategy, 'move rsrc');
+        assert.equal(plan.partitionTable, false);
+        assert.deepEqual(plan.stages.map(stage => stage.stage), [1, 2]);
+        const start = fixture.firmwareStart;
+        const [osos, , aupd, hibe] = fixture.images;
+        const kept = [start + aupd.devOffset, start + fixture.base + hibe.devOffset + hibe.length];
+        assert(plan.steps.every(step => step.lba !== 0 && ((step.lba + 1) * sectorSize <= kept[0] || step.lba * sectorSize >= kept[1])),
+            'No write may touch aupd, the boot page or the hibernation image');
+        const directory = Math.floor((start + 0x4200) / sectorSize);
+        for (const stage of [1, 2]) assert.equal(plan.steps.filter(step => step.stage === stage).at(-1).lba, directory);
+        // Stage 2 writes the OSOS bytes past the old image (unreferenced by then) before its hook words.
+        const order = plan.steps.filter(step => step.stage === 2).map(step => step.lba);
+        const content = start + fixture.base + osos.devOffset;
+        const [hook, payload] = [content + 0x100, content + osos.length].map(at => order.indexOf(Math.floor(at / sectorSize)));
+        assert(payload >= 0 && payload < hook);
+        const layout = readFirmwareLayout(final.subarray(start, start + fixture.firmwareBytes), { sectorSize });
+        assert.deepEqual(layout.problems, []);
+        assert.equal(layout.osos.sha256, sha256(patched));
+        const rsrc = layout.images.find(image => image.tag === 'rsrc');
+        assert.equal(rsrc.checksumStatus, 'ok');
+        assert(rsrc.devOffset >= fixture.base + hibe.devOffset + hibe.length, 'rsrc lands after the hibernation image');
+        assert.equal(plan.after.sha256, sha256(final));
+    }
+});
+
+test('shift grows partition 0 only with --allow-partition-table, and writes LBA 0 last', () => {
+    const fixture = syntheticDrive({ slackBytes: 0, gapSectors: 8 });
+    const { dump, record } = dumpOf(fixture);
+    const { stock, patched, report } = patchedOsos(fixture);
+    assert.throws(() => makePlan(dump, record, patched, { report, ...synthetic(stock) }), /--allow-partition-table/);
+    const { plan } = makePlan(dump, record, patched, { report, allowPartitionTable: true, ...synthetic(stock) });
+    assert.equal(plan.strategy, 'shift');
+    assert.equal(plan.partitionTable, true);
+    assert.equal(plan.grownSectors, 4);
+    assert.equal(plan.steps.at(-1).lba, 0);
+    assert.equal(plan.steps.filter(step => step.lba === 0).length, 1);
+});
+
+test('refuses unknown firmware, builds that differ from their report, and 2048-byte sectors without the flag', () => {
+    const fixture = syntheticDrive({ slackBytes: 0x4000 });
+    const { dump, record } = dumpOf(fixture);
+    const { stock, patched, report } = patchedOsos(fixture);
+    assert.throws(() => makePlan(dump, record, patched, { report }), /not the accepted baseline/);
+    const unlisted = Buffer.from(patched);
+    unlisted.writeUInt32LE(0x12345678, 0x300);
+    assert.throws(() => makePlan(dump, record, unlisted, { report: { ...report, outputSha256: sha256(unlisted) }, ...synthetic(stock) }),
+        /outside the words its report lists/);
+    assert.throws(() => makePlan(dump, record, unlisted, { report, ...synthetic(stock) }), /does not match its build report/);
+    const large = syntheticDrive({ sectorSize: 2048, slackBytes: 0x4000 });
+    const big = dumpOf(large);
+    const build = patchedOsos(large);
+    assert.throws(() => makePlan(big.dump, big.record, build.patched, synthetic(build.stock)), /2048-byte sectors/);
+    const odd = patchedOsos(large, { extra: 0x600 });
+    assert.throws(() => makePlan(big.dump, big.record, odd.patched, { allow2048: true, ...synthetic(odd.stock) }),
+        /osos would not start and end on 2048-byte sector boundaries/);
+});
+
+test('refuses when there is no room, rather than writing into the hibernation area or the music volume', () => {
+    const cases = [
+        [{ hibe: 0x2000, slackBytes: 0 }, /hibernation area \(directory entry\)/],
+        [{ cleared: true, tail: Buffer.from('booting!'), slackBytes: 0x800 }, /hibernation area \(cleared directory slot\)/],
+        [{ tail: Buffer.from('hotstuff'), slackBytes: 0x800 }, /hibernation area \(data after the last image\)/],
+        [{ slackBytes: 0, gapSectors: 1 }, /Grown firmware partition would overlap data/],
+        [{ sectorSize: 2048, slackBytes: 0 }, /only implemented for 512-byte sectors/],
+    ];
+    for (const [options, message] of cases) {
+        const fixture = syntheticDrive(options);
+        const { dump, record } = dumpOf(fixture);
+        const { stock, patched, report } = patchedOsos(fixture);
+        assert.throws(() => makePlan(dump, record, patched, { report, allowPartitionTable: true, allow2048: true, ...synthetic(stock) }),
+            error => /Not enough room/.test(error.message) && message.test(error.message));
+    }
+});
+
+test('refuses a dump that changed, a Mac dump, and plans over the size limit', () => {
+    const fixture = syntheticDrive({ slackBytes: 0x4000 });
+    const { dump, record } = dumpOf(fixture);
+    const { stock, patched, report } = patchedOsos(fixture);
+    const changed = Buffer.from(dump);
+    changed[0x5000] ^= 1;
+    assert.throws(() => makePlan(changed, record, patched, { report, ...synthetic(stock) }), /does not match its record/);
+    const mac = Buffer.from(dump);
+    mac.write('ER', 0, 'latin1');
+    assert.throws(() => makePlan(mac, { ...record, head: { ...record.head, sha256: sha256(mac) } }, patched, synthetic(stock)), /APM block size/);
+    assert.throws(() => makePlan(dump, record, patched, { report, maxBytes: 4 * 512, ...synthetic(stock) }), /the limit is/);
+});
+
+test('Mac backup support never enables a GaryOS installation plan, even with both override flags', () => {
+    const fixture = syntheticMacDrive({ slackBytes: 0x4000 });
+    const { dump, record } = dumpOf(fixture);
+    const { stock, patched, report } = patchedOsos(fixture);
+    assert.throws(() => makePlan(dump, record, patched, {
+        report, allowPartitionTable: true, allow2048: true, ...synthetic(stock),
+    }), /Mac-formatted APM dumps are read-only/);
+});

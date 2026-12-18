@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Guarded, local-only recipe for the iPod Video music folder sync (package-13 OSOS only). It
+// builds the payload, appends it after Apple's image in the extended area iPod5.5Firm uses
+// (0x736800 up to 0x7F8000) and changes six checked words of Apple's code. Output goes only to
+// a fresh folder outside this worktree; Apple bytes never enter Git.
+//   node build.mjs --input package-13.osos.bin --output-dir OUT
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+
+const source = path.dirname(fileURLToPath(import.meta.url));
+const repository = path.resolve(source, '..', '..', '..', '..');
+
+export const recipe = Object.freeze({
+    sha256: 'f7b7670bafd1d6ac45effa00b4d314550c030218a953468cfc6057d6d80e6ea7',
+    bytes: 0x735a00,
+    codeEnd: 0x7358c0,          // Apple's code ends at the 55 AA 55 AA marker
+    base: 0x736800,             // the extended area: after Apple's rsrc start, 16-byte aligned
+    limit: 0x7f8000,            // RetailOS refuses an image past 8 MB; keep iPod5.5Firm's margin
+    round: 0x800,
+    sites: Object.freeze([
+        // the loader's call of the iTunesDB parse, boot and after USB (0xb4a64)
+        Object.freeze({ at: 0x0b4bd4, kind: 'bl', original: 0x0af930, hook: 'vs_parse_hook' }),
+        // the track parser's call of the location setter, its only caller
+        Object.freeze({ at: 0x117aa0, kind: 'bl', original: 0x119fbc, hook: 'vs_loc_db_hook' }),
+        // the first word of the path builder (push {r4, r5, r6, lr}), replaced as a whole
+        Object.freeze({ at: 0x0b78b8, kind: 'b', word: 0xe92d4070, hook: 'vs_loc_path_hook' }),
+        // the first word of the FAT path resolver (push {r4, r5, r6, r7, lr}); the hook runs it
+        // itself before going on at 0x27a2b4 (vs_resolve_orig)
+        Object.freeze({ at: 0x27a2b0, kind: 'b', word: 0xe92d40f0, hook: 'vs_resolve_hook' }),
+        // the library reload after disk mode (blne 0xb4a64): noted, then the loader
+        Object.freeze({ at: 0x1ed2d0, kind: 'bl', cond: 1, original: 0x0b4a64, hook: 'vs_usb_hook' }),
+        // the About screen's call of the version formatter, its only caller: "1.3 GaryOS"
+        Object.freeze({ at: 0x1e8a94, kind: 'bl', original: 0x09ee70, hook: 'vs_version_hook' }),
+    ]),
+});
+
+// Firmware entry points (fw13.h), as image offsets.
+export const fw13 = Object.freeze({
+    fw_malloc: 0x07a794, fw_free: 0x07a7b0, fw_heap_free: 0x0c7444,
+    fw_file_open: 0x08f38c, fw_file_open_rw: 0x08f3f8, fw_file_read: 0x08f464,
+    fw_file_write: 0x08f6f4, fw_file_seek: 0x08f5c4, fw_file_close: 0x08f184,
+    fw_file_delete: 0x0a4770, fw_file_create: 0x0a449c, fw_ref_close: 0x0a4400,
+    fw_vol_lock: 0x1fa76c, fw_vol_get: 0x19f784, fw_vol_unlock: 0x1fa798,
+    fw_vol_fatpath: 0x1c3fd0, fw_str_init: 0x2263f8, fw_str_destroy: 0x226470,
+    fw_str_utf8: 0x256610, fw_find_first: 0x27af50, fw_find_next: 0x27b07c,
+    fw_find_close: 0x27a99c, fw_parse_music_db: 0x0af930, fw_track_set_location: 0x119fbc,
+    fw_fat_vol: 0x2793ac, fw_fat_lock: 0x2772a8, fw_fat_unlock: 0x2772e0, fw_fat_iter: 0x27acd0,
+    fw_fat_fill: 0x27d638, fw_fat_cluster: 0x27a050, fw_fat_unref: 0x27a634,
+    fw_fat_entry_new: 0x278db4, fw_fat_release: 0x27a6a0, fw_fat_open_dir: 0x27ad9c,
+    fw_fat_drive: 0x27c444, fw_fat_root: 0x27aea8, fw_fat_component: 0x27c3b4,
+    fw_fat_is_dot: 0x27b744, fw_fat_is_dotdot: 0x27b798, fw_fat_resolve_rest: 0x27a2b4,
+    fw_load_music_db: 0x0b4a64, fw_disp_bind: 0x164878, fw_disp_dirty: 0x16492c, fw_disp_flush: 0x1650f8,
+    fw_version_format: 0x09ee70,
+});
+
+export function sha256(bytes) {
+    return createHash('sha256').update(bytes).digest('hex');
+}
+
+/** ARM-state branch at `from` to `to`; `link` gives bl, `cond` the condition (14 = always). */
+export function branch(from, to, { link = true, cond = 14 } = {}) {
+    const offset = (to - from - 8) / 4;
+    assert(from % 4 === 0 && to % 4 === 0 && Number.isInteger(offset) &&
+        offset >= -0x800000 && offset < 0x800000, 'Branch target out of range');
+    return ((cond << 28) | (link ? 0x0b000000 : 0x0a000000) | (offset & 0xffffff)) >>> 0;
+}
+
+export function expectedWord(site) {
+    return site.kind === 'bl' ? branch(site.at, site.original, { cond: site.cond ?? 14 }) : site.word;
+}
+
+export function validateInput(input, spec = recipe) {
+    assert.equal(input.length, spec.bytes, 'OSOS size mismatch');
+    assert.equal(sha256(input), spec.sha256, 'OSOS SHA-256 mismatch');
+    assert.equal(input.readUInt32LE(spec.codeEnd), 0xaa55aa55, 'End marker mismatch');
+    assert(input.subarray(spec.codeEnd + 4).every(byte => byte === 0), 'Image tail is not empty');
+    for (const site of spec.sites) {
+        assert(site.at + 4 <= spec.codeEnd, 'Patch site outside Apple code');
+        assert.equal(input.readUInt32LE(site.at), expectedWord(site), `Patch site 0x${site.at.toString(16)} mismatch`);
+    }
+}
+
+/** The patched image: Apple's bytes, zeros up to base, the payload, zeros to the next 0x800. */
+export function applyPayload(input, payload, hooks, spec = recipe) {
+    validateInput(input, spec);
+    assert(payload.length > 0 && spec.base + payload.length <= spec.limit, 'Payload exceeds recipe bounds');
+    const end = spec.base + payload.length;
+    const output = Buffer.alloc(Math.ceil(end / spec.round) * spec.round);
+    input.copy(output);
+    payload.copy(output, spec.base);
+    for (const site of spec.sites) {
+        const to = hooks[site.hook];
+        assert(Number.isInteger(to) && to >= spec.base && to < end, `Hook ${site.hook} outside the payload`);
+        output.writeUInt32LE(branch(site.at, to, { link: site.kind === 'bl', cond: site.cond ?? 14 }), site.at);
+    }
+    const changed = [];
+    for (let at = 0; at < input.length; at += 4)
+        if (input.readUInt32LE(at) !== output.readUInt32LE(at)) changed.push(at);
+    assert.deepEqual(changed, spec.sites.map(site => site.at).sort((a, b) => a - b), 'Unexpected changes');
+    assert(output.subarray(input.length, spec.base).every(byte => byte === 0));
+    assert(output.subarray(end).every(byte => byte === 0));
+    return output;
+}
+
+function run(command, args) {
+    const result = spawnSync(command, args, { encoding: 'utf8', windowsHide: true, maxBuffer: 64 << 20 });
+    if (result.error) throw result.error;
+    if (result.status !== 0)
+        throw new Error(`${command} failed (${result.status}):\n${result.stderr}\n${result.stdout}`);
+    return result.stdout;
+}
+
+function normalFilePath(value) {
+    assert(value && !/^\\\\[.?]\\/.test(value), 'Device and extended device paths are not accepted');
+    return path.resolve(value);
+}
+
+const cflags = [
+    '--target=armv4t-none-eabi', '-mcpu=arm7tdmi', '-marm', '-mfloat-abi=soft', '-std=gnu11',
+    '-ffreestanding', '-fno-builtin', '-fno-pic', '-fno-stack-protector', '-fno-unwind-tables',
+    '-fno-asynchronous-unwind-tables', '-ffunction-sections', '-fdata-sections', '-fstack-usage',
+    '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-unused-but-set-global',
+];
+
+function build() {
+    const { values } = parseArgs({ options: { input: { type: 'string' }, 'output-dir': { type: 'string' } } });
+    const inputPath = normalFilePath(values.input);
+    const outputPath = normalFilePath(values['output-dir']);
+    assert(fs.statSync(inputPath).isFile(), 'Input must be a regular OSOS file');
+    const input = fs.readFileSync(inputPath);
+    validateInput(input);
+
+    // Resolve the existing parent too, so a repository junction cannot hide the output.
+    const parent = fs.realpathSync(path.dirname(outputPath));
+    const destination = path.join(parent, path.basename(outputPath));
+    const relative = path.relative(fs.realpathSync(repository), destination);
+    assert(relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative),
+        'Firmware output must be outside this Git worktree');
+    fs.mkdirSync(destination); // a fresh directory: never overwrite a previous build
+    const out = name => path.join(destination, name);
+
+    run('clang', [...cflags, '-Oz', '-c', path.join(source, 'vsync.c'), '-o', out('vsync.o')]);
+    // -O2: at -Oz LLVM may turn the 64-bit shift helpers back into calls of themselves
+    run('clang', [...cflags, '-O2', '-c', path.join(source, 'rt.c'), '-o', out('rt.o')]);
+    fs.writeFileSync(out('vsync.ld'), `
+ENTRY(vs_parse_hook)
+${Object.entries(fw13).map(([name, value]) => `${name} = 0x${value.toString(16)};`).join('\n')}
+SECTIONS {
+  . = 0x${recipe.base.toString(16)};
+  .payload : {
+    ${recipe.sites.map(site => `KEEP(*(.text.${site.hook}))`).join(' ')}
+    *(.text*) *(.rodata*)
+    . = ALIGN(4);
+    *(.data*)
+    . = ALIGN(8);
+    __vs_bss = .;
+    *(.bss*) *(COMMON)
+    . = ALIGN(16);
+    __vs_end = .;
+  } =0x00000000
+  /DISCARD/ : { *(.ARM.exidx*) *(.ARM.extab*) *(.comment) *(.note*) *(.ARM.attributes) }
+}
+ASSERT(__vs_end <= 0x${recipe.limit.toString(16)}, "Payload too large")
+`, { flag: 'wx' });
+    run('ld.lld', ['-m', 'armelf', '--no-undefined', '--fatal-warnings', '--gc-sections', '--emit-relocs',
+        '-T', out('vsync.ld'), out('vsync.o'), out('rt.o'), '-o', out('vsync.elf')]);
+    const elf = fs.readFileSync(out('vsync.elf'));
+    assert.equal(elf.toString('hex', 0, 7), '7f454c46010101', 'Expected little-endian ELF32');
+    assert.equal(elf.readUInt16LE(18), 40, 'Expected ARM ELF');
+
+    const symbols = {};
+    for (const line of run('llvm-nm', ['--defined-only', out('vsync.elf')]).split(/\r?\n/)) {
+        const [value, , name] = line.trim().split(/\s+/);
+        if (name) symbols[name] = parseInt(value, 16);
+    }
+    const sections = run('llvm-readelf', ['-S', out('vsync.elf')]);
+    assert(!/\.(data|bss)\S*\s+(PROGBITS|NOBITS)/.test(sections.replace(/\.payload.*\n/, '')),
+        'All data must be inside the payload image');
+    fs.writeFileSync(out('vsync.readelf.txt'), run('llvm-readelf', ['-h', '-S', '-s', out('vsync.elf')]), { flag: 'wx' });
+    fs.writeFileSync(out('vsync.objdump.txt'), run('llvm-objdump', ['-d', '-r', out('vsync.elf')]), { flag: 'wx' });
+    run('llvm-objcopy', ['-O', 'binary', '--only-section=.payload', out('vsync.elf'), out('vsync.bin')]);
+    const payload = fs.readFileSync(out('vsync.bin'));
+    assert.equal(payload.length, symbols.__vs_end - recipe.base, 'Binary does not cover the payload');
+    assert(payload.subarray(symbols.__vs_bss - recipe.base).every(byte => byte === 0), 'bss must start zeroed');
+
+    const output = applyPayload(input, payload, symbols);
+    fs.writeFileSync(out('osos-vsync.bin'), output, { flag: 'wx' });
+    const stack = fs.readFileSync(out('vsync.su'), 'utf8').split(/\r?\n/).filter(Boolean)
+        .map(line => line.split('\t')).map(([fn, bytes]) => [fn.split(':').at(-1), Number(bytes)])
+        .sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const report = {
+        inputSha256: sha256(input),
+        outputSha256: sha256(output),
+        payloadSha256: sha256(payload),
+        outputBytes: `0x${output.length.toString(16)}`,
+        payload: { base: `0x${recipe.base.toString(16)}`, bytes: payload.length, bss: symbols.__vs_end - symbols.__vs_bss },
+        symbols: Object.fromEntries([...recipe.sites.map(site => site.hook), 'vs_diag', 'ls_sync_stream']
+            .map(name => [name, `0x${symbols[name].toString(16)}`])),
+        sites: recipe.sites.map(site => ({
+            at: `0x${site.at.toString(16)}`,
+            was: `0x${expectedWord(site).toString(16)}`,
+            now: `0x${output.readUInt32LE(site.at).toString(16)}`,
+            to: site.hook,
+        })),
+        largestStackFrames: Object.fromEntries(stack),
+        compiler: run('clang', ['--version']).split(/\r?\n/)[0],
+    };
+    fs.writeFileSync(out('report.json'), `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' });
+    console.log(JSON.stringify(report, null, 2));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) build();

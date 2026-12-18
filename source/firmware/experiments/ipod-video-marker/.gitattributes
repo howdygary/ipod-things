@@ -1,0 +1,2 @@
+# git apply needs the emulator patch byte-exact on every platform.
+*.patch text eol=lf

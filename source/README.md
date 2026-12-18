@@ -70,3 +70,10 @@ cd ../.. && npm install && npm run check
 
 To build native desktop installers (`deb`, `rpm`, `AppImage`, `dmg`, `exe`), run `npm run tauri build` inside `source/installer/`. See `source/installer/README.md` for Linux WebKitGTK system dependencies.
 
+## Experimental iPod Video tools
+
+The [iPod Video hardware toolkit](firmware/experiments/ipod-video-hardware/README.md) is separate
+from the Classic RevisionOS installer. It supports read-only firmware-head backup and inspection
+for Windows MBR/FAT32 and supported Mac Apple Partition Map/HFS-family layouts. This is not a
+music backup. Mac-format installation and conversion are not supported: the experimental GaryOS
+music-sync build and its write planner still require MBR/FAT32.

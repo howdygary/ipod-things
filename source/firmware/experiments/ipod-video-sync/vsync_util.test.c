@@ -1,0 +1,319 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Host tests of the iPod Video sync's pure helpers and its empty database seed. */
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../../extensions/foldersync/libsync.h"
+#include "vsync_screen.h"
+#include "vsync_seed.h"
+#include "vsync_util.h"
+
+/* libsync's port layer over a small in-memory drive, so a sync can start from the seed. */
+#define NF 8
+static struct mfile { char path[128]; uint8_t *data; long size, cap; int used; } files[NF];
+static struct { int f; long pos; int used; } fds[NF];
+
+static struct mfile *mfind(const char *p)
+{
+    for (int i = 0; i < NF; i++) if (files[i].used && !strcmp(files[i].path, p)) return &files[i];
+    return NULL;
+}
+static int mput(const char *p, const uint8_t *d, long n)
+{
+    struct mfile *f = mfind(p);
+    for (int i = 0; !f && i < NF; i++) if (!files[i].used) f = &files[i];
+    if (!f) return -1;
+    free(f->data);
+    memset(f, 0, sizeof *f);
+    snprintf(f->path, sizeof f->path, "%s", p);
+    f->data = malloc(n > 0 ? (size_t)n : 1);
+    memcpy(f->data, d, (size_t)n);
+    f->size = f->cap = n;
+    f->used = 1;
+    return 0;
+}
+static int mopen(const char *p, int w)
+{
+    struct mfile *f;
+    if (w && !mfind(p) && mput(p, (const uint8_t *)"", 0)) return -1;
+    if (!(f = mfind(p))) return -1;
+    if (w) f->size = 0;
+    for (int i = 0; i < NF; i++)
+        if (!fds[i].used) { fds[i].f = (int)(f - files); fds[i].pos = 0; fds[i].used = 1; return i; }
+    return -1;
+}
+int ls_open_r(const char *p) { return mopen(p, 0); }
+int ls_open_w(const char *p) { return mopen(p, 1); }
+long ls_read(int fd, void *b, long n)
+{
+    struct mfile *f = &files[fds[fd].f];
+    if (n > f->size - fds[fd].pos) n = f->size - fds[fd].pos;
+    memcpy(b, f->data + fds[fd].pos, (size_t)n);
+    fds[fd].pos += n;
+    return n;
+}
+long ls_write(int fd, const void *b, long n)
+{
+    struct mfile *f = &files[fds[fd].f];
+    if (fds[fd].pos + n > f->cap) { f->cap = (fds[fd].pos + n) * 2; f->data = realloc(f->data, (size_t)f->cap); }
+    memcpy(f->data + fds[fd].pos, b, (size_t)n);
+    fds[fd].pos += n;
+    if (fds[fd].pos > f->size) f->size = fds[fd].pos;
+    return n;
+}
+long ls_seek(int fd, long o) { return o <= files[fds[fd].f].size ? (fds[fd].pos = o) : -1; }
+long ls_fsize(int fd) { return files[fds[fd].f].size; }
+int ls_close(int fd) { fds[fd].used = 0; return 0; }
+int ls_remove(const char *p)
+{
+    struct mfile *f = mfind(p);
+    if (!f) return -1;
+    free(f->data);
+    memset(f, 0, sizeof *f);
+    return 0;
+}
+int ls_rename(const char *a, const char *b)
+{
+    struct mfile *f = mfind(a);
+    if (!f || mfind(b)) return -1;
+    snprintf(f->path, sizeof f->path, "%s", b);
+    return 0;
+}
+static int dir_i;
+void *ls_opendir(const char *p) { dir_i = 0; return strcmp(p, "/Music") ? NULL : (void *)&dir_i; }
+int ls_readdir(void *d, struct ls_dirent *e)
+{
+    int *i = d;
+    for (; *i < NF; (*i)++) {
+        struct mfile *f = &files[*i];
+        if (f->used && !strncmp(f->path, "/Music/", 7) && !strchr(f->path + 7, '/')) {
+            e->name = f->path + 7; e->is_dir = 0; e->size = (uint32_t)f->size; e->mtime = 1181910896u;
+            (*i)++;
+            return 1;
+        }
+    }
+    return 0;
+}
+void ls_closedir(void *d) { (void)d; }
+void ls_qsort(void *b, size_t n, size_t s, int (*c)(const void *, const void *)) { qsort(b, n, s, c); }
+void ls_status(const char *m) { (void)m; }
+
+/* A one-frame MP3 with ID3v2.3 title, artist and album. */
+static long tiny_mp3(uint8_t *m)
+{
+    static const char *const tags[3][2] = { { "TIT2", "Test Song" }, { "TPE1", "Test Artist" }, { "TALB", "Test Album" } };
+    long n = 10;
+    memcpy(m, "ID3\3\0\0", 6);
+    for (int k = 0; k < 3; k++) {
+        size_t l = strlen(tags[k][1]) + 1;
+        memcpy(m + n, tags[k][0], 4);
+        m[n + 4] = 0; m[n + 5] = 0; m[n + 6] = 0; m[n + 7] = (uint8_t)l; m[n + 8] = 0; m[n + 9] = 0;
+        m[n + 10] = 0;                                  /* ISO-8859-1 */
+        memcpy(m + n + 11, tags[k][1], l - 1);
+        n += 10 + (long)l;
+    }
+    m[6] = 0; m[7] = 0; m[8] = (uint8_t)((n - 10) >> 7); m[9] = (uint8_t)((n - 10) & 127);
+    memset(m + n, 0, 417 * 4);
+    for (int k = 0; k < 4; k++) { m[n] = 0xff; m[n + 1] = 0xfb; m[n + 2] = 0x90; m[n + 3] = 0x44; n += 417; }
+    return n;
+}
+
+static void test_locations(void)
+{
+    const char *itunes = ":iPod_Control:Music:F00:ABCD.mp3";
+    const char *upper = ":IPOD_CONTROL:MUSIC:F01:WXYZ.m4a";
+    const char *ours = ":Music:Example Band:Example Album:01 Example Track.mp3";
+    const char *deep = ":iPod_Control:Music:F00:a very long file name that does not fit.mp3";
+    char d[64];
+    uint8_t loc[37];
+
+    /* What Apple's 36-byte field holds is left to Apple; the rest gets a record. */
+    assert(!vs_loc_needs_record(itunes, (int)strlen(itunes)));
+    assert(!vs_loc_needs_record(upper, (int)strlen(upper)));
+    assert(vs_loc_needs_record(ours, (int)strlen(ours)));
+    assert(vs_loc_needs_record(deep, (int)strlen(deep)));
+    assert(vs_loc_needs_record(":iPod", 5));
+
+    /* Apple's own conversion: no leading ':', ':' -> '\', '\' -> '_'. */
+    assert(vs_loc_convert(d, sizeof d, ":Music:A:B\\C.mp3", 16) == 15 && !strcmp(d, "Music\\A\\B_C.mp3"));
+    assert(vs_loc_convert(d, 8, ":Music:A:B.mp3", 14) == -1);
+    assert(vs_loc_convert(d, sizeof d, "Music:x", 7) == 7 && !strcmp(d, "Music\\x"));
+
+    /* Apple passes UTF-16 units; recover the UTF-8 length only when the text agrees. */
+    assert(vs_loc_len(":Music:caf\xc3\xa9.mp3", 15) == 16);
+    assert(vs_loc_len(":Music:\xf0\x9f\x8e\xb5.mp3", 13) == 15);
+    assert(vs_loc_len(":Music:plain.mp3", 16) == 16);
+    assert(vs_loc_len(":Music:caf\xc3\xa9.mp3", 12) == 12);
+
+    memset(loc, 0x41, sizeof loc);
+    loc[0x24] = 1;
+    vs_loc_mark(loc, 0x11db5a00u);
+    /* the marker replaces Apple's 36 bytes and keeps its flag after them */
+    assert(loc[0] == 1 && loc[5] == 0 && loc[35] == 0 && loc[0x24] == 1);
+    assert(vs_loc_marked(loc) == 0x11db5a00u);
+    loc[0x24] = 0;
+    assert(vs_loc_marked(loc) == 0);
+    loc[0x24] = 1;
+    loc[0] = 'F';
+    assert(vs_loc_marked(loc) == 0);
+    printf("PASS locations\n");
+}
+
+static void test_paths_and_policy(void)
+{
+    char d[64];
+    assert(vs_ospath(d, "/Music/a/b.mp3", sizeof d) && !strcmp(d, "Music\\a\\b.mp3"));
+    assert(vs_ospath(d, "/iPod_Control/iTunes/iTunesDB", sizeof d) && !strcmp(d, "iPod_Control\\iTunes\\iTunesDB"));
+    assert(vs_ospath(d, "/Revision/Data/Extensions/foldersync/libsync.state", sizeof d) &&
+           !strcmp(d, "iPod_Control\\iTunes\\MusicFolderSync.state"));
+    assert(vs_ospath(d, "/Revision/Data/Extensions/foldersync/libsync.stateX", sizeof d) &&
+           !strcmp(d, "Revision\\Data\\Extensions\\foldersync\\libsync.stateX"));
+    assert(!vs_ospath(d, "/Music/a/b.mp3", 8));
+
+    assert(vs_hidden_file("01 Song.FLAC") && vs_hidden_file("x.flac"));
+    assert(!vs_hidden_file("x.mp3") && !vs_hidden_file("flac") && !vs_hidden_file("x.m4a"));
+    assert(vs_hidden_folder("/TV Shows") && vs_hidden_folder("/Playlists"));
+    assert(!vs_hidden_folder("/TV Shows/x") && !vs_hidden_folder("/Music") && !vs_hidden_folder("/Playlist"));
+
+    /* 2007-06-15 12:34:56 */
+    assert(vs_dos_time((uint16_t)((27 << 9) | (6 << 5) | 15), (uint16_t)((12 << 11) | (34 << 5) | 28)) == 1181910896u);
+    /* 2008-03-01 00:00:00, after a leap day */
+    assert(vs_dos_time((uint16_t)((28 << 9) | (3 << 5) | 1), 0) == 1204329600u);
+    printf("PASS paths and policy\n");
+}
+
+static void test_version_mark(void)
+{
+    uint16_t t[256] = { 3, '1', '.', '3' }, other[8] = { 3, '1', '.', '2' }, longer[8] = { 5, '1', '.', '3', '.', '1' };
+    const char *want = "1.3 GaryOS";
+    vs_mark_version(t, want);
+    assert(t[0] == strlen(want));
+    for (size_t i = 0; i < strlen(want); i++) assert(t[i + 1] == (uint16_t)want[i]);
+    vs_mark_version(t, want);                        /* already marked: left alone */
+    assert(t[0] == strlen(want));
+    vs_mark_version(other, want);
+    assert(other[0] == 3 && other[3] == '2');
+    vs_mark_version(longer, want);
+    assert(longer[0] == 5 && longer[5] == '1');
+    vs_mark_version(NULL, want);
+    printf("PASS version mark\n");
+}
+
+static void test_seed(void)
+{
+    static const uint8_t id[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    static const char loc[] = ":Music:01 Test Song.mp3";
+    uint8_t db[VSYNC_SEED_MAX + 16], mp3[2048];
+    size_t memsz = 4u << 20;
+    void *mem = malloc(memsz);
+    struct ls_opts o;
+    struct ls_result r;
+    struct mfile *out;
+    char msg[128];
+    uint32_t n;
+    int v;
+    memset(db, 0xee, sizeof db);
+    memset(db, 0, VSYNC_SEED_MAX);
+    n = vsync_seed_db(db, id);
+    assert(n == VSYNC_SEED_LEN);
+    for (size_t i = VSYNC_SEED_MAX; i < sizeof db; i++) assert(db[i] == 0xee);   /* stays in its buffer */
+    assert(!memcmp(db, "mhbd", 4) && db[16] == VSYNC_DB_VERSION && db[20] == 3);
+    assert((uint32_t)(db[8] | db[9] << 8 | db[10] << 16 | db[11] << 24) == n);
+
+    /* libsync takes the seed as the database to update, and what it writes passes its checks */
+    assert(mem && !mput("/iPod_Control/iTunes/iTunesDB", db, n));
+    assert(!mput("/Music/01 Test Song.mp3", mp3, tiny_mp3(mp3)));
+    memset(&o, 0, sizeof o);
+    o.root = "";
+    o.now = 1181910896u;
+    memcpy(o.seed, "UNITTEST", 8);
+    v = ls_sync(&o, mem, memsz, &r);
+    if (v) fprintf(stderr, "ls_sync: %s\n", r.msg);
+    assert(v == 0 && r.added == 1 && r.tracks == 1 && r.wrote == 1 && r.verified == 1);
+    assert(mfind("/iPod_Control/iTunes/iTunesDB.old")->size == (long)n);
+    out = mfind("/iPod_Control/iTunes/iTunesDB");
+    v = ls_verify(out->data, (uint32_t)out->size, NULL, 0, 1, -1, mem, memsz, msg, sizeof msg);
+    if (v) fprintf(stderr, "ls_verify: %s\n", msg);
+    assert(v == 0);
+    {
+        uint8_t u16[2 * sizeof loc];
+        size_t k = 2 * (sizeof loc - 1), at;
+        for (size_t i = 0; i < sizeof loc - 1; i++) { u16[2 * i] = (uint8_t)loc[i]; u16[2 * i + 1] = 0; }
+        for (at = 0; at + k <= (size_t)out->size && memcmp(out->data + at, u16, k); at++) {}
+        assert(at + k <= (size_t)out->size);                 /* the track's location, in UTF-16 */
+    }
+    free(mem);
+    printf("PASS seed and first sync\n");
+}
+
+struct srt { uint32_t key, at; };
+static int srt_key(const void *a, const void *b)
+{
+    uint32_t x = ((const struct srt *)a)->key, y = ((const struct srt *)b)->key;
+    return (x > y) - (x < y);
+}
+static int srt_total(const void *a, const void *b)
+{
+    int c = srt_key(a, b);
+    if (c) return c;
+    return (((const struct srt *)a)->at > ((const struct srt *)b)->at) - (((const struct srt *)a)->at < ((const struct srt *)b)->at);
+}
+
+static void test_sort(void)
+{
+    static struct srt a[1000], ref[1000], tmp[1000];
+    uint32_t r = 12345;
+    for (size_t n = 0; n <= 1000; n = n < 20 ? n + 1 : n * 3 + 7) {
+        if (n > 1000) n = 1000;
+        for (size_t i = 0; i < n; i++) { r = r * 1103515245u + 12345u; a[i].key = (r >> 16) % 37; a[i].at = (uint32_t)i; }
+        memcpy(ref, a, n * sizeof *a);
+        qsort(ref, n, sizeof *ref, srt_total);
+        /* by key alone: stable, so the same order as the total one */
+        struct srt *out = vs_msort(a, tmp, n, sizeof *a, srt_key);
+        assert(!memcmp(out, ref, n * sizeof *a));
+        if (n == 1000) break;
+    }
+    printf("PASS merge sort\n");
+}
+
+static void test_screen(void)
+{
+    static uint16_t fb[VS_W * VS_H + 64];
+    char n[16];
+    size_t black = 0, blue = 0;
+    for (size_t i = 0; i < sizeof fb / sizeof fb[0]; i++) fb[i] = 0x1234;
+    vs_draw_progress(fb, "Adding songs", 1234, 5678);
+    for (size_t i = VS_W * VS_H; i < sizeof fb / sizeof fb[0]; i++) assert(fb[i] == 0x1234);   /* in bounds */
+    for (size_t i = 0; i < VS_W * VS_H; i++) { black += fb[i] == VS_BLACK; blue += fb[i] == VS_BLUE; }
+    assert(black > 1000);                           /* the title and the line of text */
+    assert(blue == (size_t)(1234u * 236u / 5678u) * 12u);   /* the bar: done/total of 236 x 12 */
+    vs_num(n, 1234567);
+    assert(!strcmp(n, "1,234,567"));
+    vs_num(n, 0);
+    assert(!strcmp(n, "0"));
+    assert(vs_text_width("Updating Library", 3) <= VS_W);
+    assert(vs_text_width("Checking for new music", 2) <= VS_W);
+    if (getenv("VSYNC_SCREEN_PPM")) {                /* a look at it: VSYNC_SCREEN_PPM=out.ppm */
+        FILE *f = fopen(getenv("VSYNC_SCREEN_PPM"), "wb");
+        fprintf(f, "P6 %d %d 255\n", VS_W, VS_H);
+        for (size_t i = 0; i < VS_W * VS_H; i++) {
+            uint16_t p = fb[i];
+            fputc((p >> 11) << 3, f); fputc(((p >> 5) & 63) << 2, f); fputc((p & 31) << 3, f);
+        }
+        fclose(f);
+    }
+    printf("PASS progress screen\n");
+}
+
+int main(void)
+{
+    test_locations();
+    test_paths_and_policy();
+    test_version_mark();
+    test_sort();
+    test_screen();
+    test_seed();
+    return 0;
+}

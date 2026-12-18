@@ -1,0 +1,68 @@
+diff --git a/tools/ipod-machine/src/fat.rs b/tools/ipod-machine/src/fat.rs
+index 4a67d90..68a2eda 100644
+--- a/tools/ipod-machine/src/fat.rs
++++ b/tools/ipod-machine/src/fat.rs
+@@ -96,16 +96,34 @@ impl Fat32 {
+         for i in 0..4 {
+             let e = &mbr[446 + i * 16..446 + i * 16 + 16];
+             if matches!(e[4], 0x0b | 0x0c) {
+-                base = Some(le32(e, 8) as u64 * 512);
++                base = Some(le32(e, 8) as u64);
+                 break;
+             }
+         }
+-        let base = base.ok_or_else(|| {
++        let lba = base.ok_or_else(|| {
+             format!(
+                 "{}: no FAT32 partition (type 0x0b or 0x0c) in the MBR",
+                 image.display()
+             )
+         })?;
++        // The partition table counts in the drive's logical sectors: 512 bytes on the emulator's
++        // own drives and on a 5G, 2048 on a Windows-formatted 5.5G. The boot sector says which:
++        // its bytes-per-sector must equal the unit that put it where it is.
++        let mut base = lba * 512;
++        for unit in [512u64, 2048] {
++            let mut probe = [0u8; 512];
++            if file
++                .seek(SeekFrom::Start(lba * unit))
++                .and_then(|_| file.read_exact(&mut probe))
++                .is_ok()
++                && probe[510] == 0x55
++                && probe[511] == 0xAA
++                && le16(&probe, 11) as u64 == unit
++            {
++                base = lba * unit;
++                break;
++            }
++        }
+ 
+         let mut bpb = [0u8; 512];
+         file.seek(SeekFrom::Start(base))
+diff --git a/tools/ipod-machine/src/ipsw.rs b/tools/ipod-machine/src/ipsw.rs
+index 75fa954..58df51a 100644
+--- a/tools/ipod-machine/src/ipsw.rs
++++ b/tools/ipod-machine/src/ipsw.rs
+@@ -647,7 +647,21 @@ pub fn image_from_drive(path: &std::path::Path, tag: &str) -> Result<(Vec<u8>, u
+     const MAX_HEADER: u64 = 0x4000;
+     use std::io::{Read, Seek, SeekFrom};
+     let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+-    let base = FIRMWARE_LBA as u64 * 512;
++    // Partition 0 is at LBA 63 in the drive's logical sectors: 512 bytes on the drives `make-disk`
++    // builds and on a 5G, 2048 on a Windows-formatted 5.5G, where the images sit one 2048-byte
++    // header past their devOffset (found below either way). The unit is the one with a directory
++    // there.
++    let mut base = FIRMWARE_LBA as u64 * 512;
++    for unit in [512u64, 2048] {
++        let mut probe = vec![0u8; DIRECTORY_AT + 0x200];
++        if f.seek(SeekFrom::Start(FIRMWARE_LBA as u64 * unit)).is_ok()
++            && f.read_exact(&mut probe).is_ok()
++            && !images(&probe).is_empty()
++        {
++            base = FIRMWARE_LBA as u64 * unit;
++            break;
++        }
++    }
+ 
+     // The directory alone, first: a drive whose firmware partition is missing or empty should say
+     // so rather than have several megabytes read out of it before anyone notices.
