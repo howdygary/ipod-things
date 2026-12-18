@@ -66,6 +66,7 @@ test('a plan that rewrites LBA 0 needs --allow-partition-table and the saved sec
     assert(disk.equals(fixture.drive));
     runPlan(target, bundle, dump, record, { write: true, allowPartitionTable: true });
     assert.equal(disk.readUInt32LE(446 + 12), fixture.firmwareBytes / 512 + 4);
+    assert.throws(() => runPlan(target, bundle, dump, record, { write: true, allowPartitionTable: true }), /already written/);
     runPlan(target, bundle, dump, record, { write: true, restore: true, allowPartitionTable: true });
     assert(disk.equals(fixture.drive));
 });

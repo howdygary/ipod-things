@@ -167,14 +167,16 @@ export function runPlan(target, { plan, oldBytes, newBytes, lba0 }, dump, record
         if (changed < 0 && !(restore && planned.has(lba)) && !matches(lba, bytes, original(lba))) changed = lba;
         if (unwritten < 0 && !matches(lba, bytes, planResult(lba))) unwritten = lba;
     });
-    check(changed !== 0, "Sector 0 differs from the dump's: this is not the disk the dump came from, or its partition table changed");
+    const sector0 = "Sector 0 differs from the dump's: this is not the disk the dump came from, or its partition table changed";
 
     let pending;
     if (!restore) {
         check(unwritten >= 0, 'This plan is already written to this disk. Nothing was written; use --restore to undo it.');
+        check(changed !== 0, sector0);
         check(changed < 0, `The iPod's firmware area changed since the backup (first at LBA ${changed}). Nothing was written; make a new backup and plan.`);
         pending = steps.map(step => ({ step, from: step.oldBytes, bytes: step.newBytes }));
     } else {
+        check(changed !== 0, sector0);
         check(changed < 0, `LBA ${changed}, which this plan never writes, differs from the backup. Nothing was written.`);
         const walk = torn => {
             const state = new Map(current);
