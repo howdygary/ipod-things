@@ -31,3 +31,10 @@ WEAK int split_try_damage(void *u UNUSED, fw_rect *rc UNUSED, int z UNUSED, int 
 WEAK int pane_music_draw(struct pane_image *i UNUSED, uint32_t n UNUSED, int s UNUSED) { return -1; }   /* -1: the placeholder */
 WEAK void pane_music_release(void) {}
 WEAK int split_pane_top(uint16_t *d UNUSED, int s UNUSED, int w UNUSED) { return 0; }
+
+WEAK int games_try_list_event(int *l UNUSED, int *e UNUSED, void *a UNUSED, int b UNUSED, int *r UNUSED) { return 0; }
+WEAK int games_try_ui_event(void *u UNUSED, int *e UNUSED, int *r UNUSED) { return 0; }
+WEAK int games_try_damage(void *u UNUSED, fw_rect *rc UNUSED, int z UNUSED, int *r UNUSED) { return 0; }
+WEAK void games_after_lookup(void *p UNUSED, unsigned t UNUSED, unsigned id UNUSED, void *o UNUSED, int r UNUSED) {}
+WEAK int games_busy(void) { return 0; }
+WEAK int games_try_row(void *p UNUSED, void *a UNUSED, unsigned e UNUSED, int row UNUSED, const char **o UNUSED, int *r UNUSED) { return 0; }

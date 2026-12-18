@@ -28,6 +28,12 @@ int   fw_notify(void *self, unsigned type, int id);           /* 0x21f37c, provi
 int   fw_settings_get(void *self, unsigned op, unsigned key, void *out);    /* 0x190b00 */
 int   fw_settings_set(void *self, unsigned op, unsigned key, void *value);  /* 0x1919d8 */
 void  fw_lookup_continue(void);                               /* 0x21f258: the general lookup after its first word */
+/* the provider of Extras > Games (object 0x10a1d408): its lookup ('VMax' of the list 0x6600 is the
+ * row count) and its row data (a row's title for element 0x6604, as UTF-8) */
+int   fw_games_lookup(void *provider, unsigned tag, unsigned id, void *out);                  /* 0x12e138 */
+int   fw_games_row(void *provider, void *a1, unsigned element, int row, const char **out);    /* 0x12e8b4 */
+int   fw_games_busy(void *provider);                          /* 0x12d890: a built-in game runs (+0xd4) */
+void  fw_task_sleep(int ms);                                  /* 0x11c9fc: the current task sleeps */
 
 /* ---- the display (iPod5.5Firm cover-flow.md, "The screen") ---- */
 void *fw_display_server(void);                                /* 0x1647c0: RAM 0x10882c3c */

@@ -3,9 +3,10 @@
 // builds the payload, appends it after Apple's image in the extended area iPod5.5Firm uses
 // (0x736800 up to 0x7F8000) and changes six checked words of Apple's code. Output goes only to
 // a fresh folder outside this worktree; Apple bytes never enter Git.
-//   node build.mjs --input package-13.osos.bin --output-dir OUT [--ui none|all|split,coverflow]
-// --ui adds GaryOS's UI features (../ipod-video-ui: the iPod classic's split main menu and Cover Flow) to
-// the same payload, with their own checked words and resource entries; none (the default) is the sync alone.
+//   node build.mjs --input package-13.osos.bin --output-dir OUT [--ui none|all|split,coverflow,games]
+// --ui adds GaryOS's UI features (../ipod-video-ui: the iPod classic's split main menu and Cover Flow;
+// ../ipod-video-games: 2048 in Extras > Games) to the same payload, with their own checked words and
+// resource entries; none (the default) is the sync alone.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -335,8 +336,8 @@ function build() {
                 to: site.hook ?? site.name,
             })),
             largestStackFrames: Object.fromEntries(frames(uiObjects.map(name => path.basename(name, '.o')))),
-            sources: Object.fromEntries(uiSourceNames().map(name =>
-                [`ipod-video-ui/${name}`, sha256(fs.readFileSync(path.join(uiFolder, name)))])),
+            sources: Object.fromEntries(uiSourceNames(ui.features).map(name =>
+                [name, sha256(fs.readFileSync(path.join(uiFolder, '..', name)))])),
         };
     }
     fs.writeFileSync(out('report.json'), `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' });
