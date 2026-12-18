@@ -71,6 +71,32 @@ test('refuses unknown firmware, builds that differ from their report, and 2048-b
         /osos would not start and end on 2048-byte sector boundaries/);
 });
 
+test('accepts the UI words a build report lists (a data entry may keep a word) and refuses any other', () => {
+    const fixture = syntheticDrive({ slackBytes: 0x4000 });
+    const { dump, record } = dumpOf(fixture);
+    const { stock, patched, report } = patchedOsos(fixture);
+    const hex = n => `0x${(n >>> 0).toString(16)}`;
+    const ui = Buffer.from(patched);
+    ui.writeUInt32LE(0x7368d4, 0x300);                         // a vtable word now points into the payload
+    ui.writeUInt32LE(0x3fe20c, 0x400);                         // a resource entry: new offset, same size
+    const uiReport = {
+        ...report, outputSha256: sha256(ui),
+        ui: { sites: [
+            { at: hex(0x300), kind: 'word', was: [hex(stock.readUInt32LE(0x300))], now: [hex(0x7368d4)] },
+            { at: hex(0x400), kind: 'data', was: [hex(stock.readUInt32LE(0x400)), hex(stock.readUInt32LE(0x404))],
+                now: [hex(0x3fe20c), hex(stock.readUInt32LE(0x404))] },
+        ] },
+    };
+    const { plan } = makePlan(dump, record, ui, { report: uiReport, ...synthetic(stock) });
+    assert.equal(plan.osos.to, sha256(ui));
+    const stray = Buffer.from(ui);
+    stray.writeUInt32LE(0x1, 0x404);                           // the size word changed too, unlisted
+    assert.throws(() => makePlan(dump, record, stray, { report: { ...uiReport, outputSha256: sha256(stray) }, ...synthetic(stock) }),
+        /outside the words its report lists/);
+    const doubled = { ...uiReport, ui: { sites: [...uiReport.ui.sites, uiReport.ui.sites[0]] } };
+    assert.throws(() => makePlan(dump, record, ui, { report: doubled, ...synthetic(stock) }), /lists a word twice/);
+});
+
 test('refuses when there is no room, rather than writing into the hibernation area or the music volume', () => {
     const cases = [
         [{ hibe: 0x2000, slackBytes: 0 }, /hibernation area \(directory entry\)/],

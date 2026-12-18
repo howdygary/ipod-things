@@ -26,20 +26,33 @@ const STAGES = {
     shift: ['The new firmware, rsrc and aupd moved up and partition 0 grown'],
 };
 
-/** The build must change Apple's code only at the words its report lists. */
+/**
+ * The build must change Apple's code only at the words its report lists: the sync's sites, and with UI
+ * features (build.mjs --ui) report.ui.sites, whose `was`/`now` are word lists (a resource table entry
+ * spans several words and may keep one, such as a size that stays the same).
+ */
 export function checkBuild(stock, patched, report) {
     check(report.inputSha256 === sha256(stock), "The build was not made from the OSOS on this iPod");
     check(report.outputSha256 === sha256(patched), 'The OSOS file does not match its build report');
     check(patched.length >= stock.length, 'The new OSOS is shorter than Apple\'s');
-    const sites = report.sites.map(site => ({ at: parseInt(site.at, 16), was: parseInt(site.was, 16) >>> 0, now: parseInt(site.now, 16) >>> 0 }));
+    const word = value => parseInt(value, 16) >>> 0;
+    const words = [
+        ...report.sites.map(site => ({ at: parseInt(site.at, 16), was: word(site.was), now: word(site.now) })),
+        ...(report.ui?.sites ?? []).flatMap(site => {
+            check(Array.isArray(site.was) && Array.isArray(site.now) && site.was.length === site.now.length,
+                `UI site ${site.at} lists its words badly`);
+            return site.was.map((was, i) => ({ at: parseInt(site.at, 16) + 4 * i, was: word(was), now: word(site.now[i]) }));
+        }),
+    ];
+    check(new Set(words.map(w => w.at)).size === words.length, 'The build report lists a word twice');
     const changed = [];
     for (let at = 0; at + 4 <= stock.length; at += 4) if (stock.readUInt32LE(at) !== patched.readUInt32LE(at)) changed.push(at);
-    check(JSON.stringify(changed) === JSON.stringify(sites.map(site => site.at).sort((a, b) => a - b)),
+    check(JSON.stringify(changed) === JSON.stringify(words.filter(w => w.was !== w.now).map(w => w.at).sort((a, b) => a - b)),
         "The build changes Apple's code outside the words its report lists");
-    for (const site of sites) {
+    for (const site of words) {
         check(stock.readUInt32LE(site.at) === site.was && patched.readUInt32LE(site.at) === site.now, `Patch site ${hex(site.at)} differs from the report`);
     }
-    return sites.length;
+    return words.length;
 }
 
 function sectorRanks(head, sectorSize) {
@@ -135,7 +148,7 @@ export function makePlan(dump, record, patched, {
         createdAt,
         dump: { file: record.dump, bytes: dump.length, sha256: record.head.sha256, lba0Sha256: record.head.lba0Sha256 },
         disk: { bytes: record.diskBytes, sectorSize },
-        osos: { from: before.layout.osos.sha256, to: sha256(patched), bytes: patched.length, sites: report?.sites?.length ?? null },
+        osos: { from: before.layout.osos.sha256, to: sha256(patched), bytes: patched.length, sites: report?.sites?.length ?? null, ...(report?.ui ? { uiSites: report.ui.sites.length } : {}) },
         strategy: install.strategy,
         ...install.details,
         partitionTable,
