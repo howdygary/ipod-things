@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { fw13, recipe } from '../ipod-video-sync/build.mjs';
+import { flacSites } from '../ipod-video-flac/recipe.mjs';
 import { features, fw13ui, modules, parseFeatures, uiModule, uiSites, uiSourceNames } from './recipe.mjs';
 
 test('features parse in a fixed order; unknown ones are refused', () => {
@@ -14,8 +15,9 @@ test('features parse in a fixed order; unknown ones are refused', () => {
     assert.equal(uiModule({ featureList: [], input: Buffer.alloc(0) }), null);
 });
 
-test("UI sites are aligned, inside Apple's code, unique, and clear of the sync's sites", () => {
-    const sync = new Set(recipe.sites.map(site => site.at));
+test("UI sites are aligned, inside Apple's code, unique, and clear of the sync's and FLAC's sites", () => {
+    // --ui all --flac changes every one of these words once; only the UI dispatcher shares a word between features
+    const sync = new Set([...recipe.sites, ...flacSites].map(site => site.at));
     const seen = new Set();
     for (const site of uiSites) {
         assert(site.at % 4 === 0 && site.at < recipe.codeEnd, `0x${site.at.toString(16)}`);

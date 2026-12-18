@@ -69,3 +69,41 @@ test('optional combined build keeps the default hash and links one guarded sync/
         fs.rmSync(temp, {recursive: true, force: true});
     }
 });
+
+test('the release configuration (--ui all --flac) links one payload and changes each listed word once', {
+    skip: !process.env.VFLAC_APPLE_OSOS || !process.env.VFLAC_TOOLCHAIN ?
+        'set VFLAC_APPLE_OSOS and VFLAC_TOOLCHAIN for the release firmware build' : false,
+}, () => {
+    const temp = fs.mkdtempSync(path.join(tmpdir(), 'video-flac-release-'));
+    try {
+        const output = path.join(temp, 'release');
+        const r = spawnSync(process.execPath, [path.resolve(here, '../ipod-video-sync/build.mjs'),
+            '--input', process.env.VFLAC_APPLE_OSOS, '--output-dir', output, '--ui', 'all', '--flac'],
+        {encoding: 'utf8', timeout: 240000, maxBuffer: 8 << 20,
+            env: {...process.env, PATH: `${process.env.VFLAC_TOOLCHAIN}${path.delimiter}${process.env.PATH}`}});
+        assert.equal(r.status, 0, `${r.error?.message || ''}\n${r.stderr}\n${r.stdout}`);
+        const stock = fs.readFileSync(process.env.VFLAC_APPLE_OSOS);
+        const image = fs.readFileSync(path.join(output, 'osos-vsync.bin'));
+        const report = JSON.parse(fs.readFileSync(path.join(output, 'report.json')));
+        assert.equal(report.outputSha256, sha256(image));
+        assert.deepEqual(report.sites.map(s => parseInt(s.at, 16)), buildRecipe({flac: true}).sites.map(s => s.at));
+        assert.deepEqual(report.ui.features, ['split', 'coverflow', 'games']);
+        assert(report.features.nativeFlac && report.symbols.flac_source_diagnostics && report.symbols.vp_sync);
+        // the sync's and FLAC's words, then the UI's (a resource table entry is two words): each once
+        const words = [
+            ...report.sites.map(s => [parseInt(s.at, 16), parseInt(s.was, 16), parseInt(s.now, 16)]),
+            ...report.ui.sites.flatMap(s => s.was.map((w, i) => [parseInt(s.at, 16) + 4 * i, parseInt(w, 16), parseInt(s.now[i], 16)])),
+        ];
+        assert.equal(new Set(words.map(([at]) => at)).size, words.length, 'A word is claimed twice');
+        for (const [at, was, now] of words) {
+            assert.equal(image.readUInt32LE(at), now);
+            image.writeUInt32LE(was, at);
+        }
+        assert.deepEqual(image.subarray(0, stock.length), stock);
+        assert(image.subarray(stock.length, recipe.base).every(byte => byte === 0));
+        assert(report.payload.bytes > 0 && recipe.base + report.payload.bytes <= recipe.limit);
+        assert.equal(report.ui.imageRoom, recipe.limit - recipe.base - report.payload.bytes);
+    } finally {
+        fs.rmSync(temp, {recursive: true, force: true});
+    }
+});

@@ -146,3 +146,15 @@ test("without UI the linker script is the sync's own; with UI it adds the UI nam
     assert.match(with_, /KEEP\(\*\(\.rodata\.ui_layout\*\)\)/);
     assert.throws(() => linkerScript({ ...ui, symbols: { fw_free: 1 } }), /fw_free repeats/);
 });
+
+test("with --flac the linker script keeps FLAC's hooks after the sync's and before the UI's", () => {
+    const ui = { symbols: {}, sites: [{ at: 0x6772c0, kind: 'word', hook: 'ui_hook_list_event' }], keep: [] };
+    const kept = script => [...script.matchAll(/KEEP\(\*\(\.text\.(\w+)\)\)/g)].map(m => m[1]);
+    const sync = recipe.sites.map(site => site.hook);
+    assert.deepEqual(kept(linkerScript(null, { flac: false })), sync);
+    assert.equal(linkerScript(null, { flac: false }), linkerScript());
+    assert.deepEqual(kept(linkerScript(null, { flac: true })), [...sync, 'flac_source_factory', 'flac_source_classify']);
+    assert.deepEqual(kept(linkerScript(ui, { flac: true })),
+        [...sync, 'flac_source_factory', 'flac_source_classify', 'ui_hook_list_event']);
+    assert.deepEqual(kept(linkerScript(ui)), [...sync, 'ui_hook_list_event']);
+});
