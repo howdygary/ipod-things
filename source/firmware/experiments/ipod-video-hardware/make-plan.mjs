@@ -4,6 +4,8 @@
 // its old and new SHA-256, with the old and new bytes. Nothing touches the iPod.
 //   node make-plan.mjs --dump C:\ipod-backup\ipod-head.img --build C:\ipod-work\vsync-build --out C:\ipod-backup\plan
 //        [--expect-osos-sha256 HASH] [--allow-partition-table] [--allow-2048-sectors]
+// An iPod that already runs a GaryOS build is upgraded in place: add the installed build's folder
+// and Apple's OSOS it was built from, --installed-build OLD_BUILD --stock-osos package-13.osos.bin.
 // The plan folder holds Apple bytes (new-sectors.bin, old-sectors.bin, after.img): keep it private.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -68,10 +70,12 @@ function ranges(lbas) {
 
 /**
  * `dump` and `record` come from dump-head.mjs. Returns the plan and the bytes to save; writes
- * nothing. `baselineSha256` and `maxBytes` exist for tests with synthetic firmware.
+ * nothing. `installed` ({ osos, report, stock }) upgrades an iPod that already runs a build: both
+ * builds must be builds of `stock`, Apple's baseline, and the iPod's OSOS must be `installed.osos`.
+ * `baselineSha256` and `maxBytes` exist for tests with synthetic firmware.
  */
 export function makePlan(dump, record, patched, {
-    report = null, allowPartitionTable = false, allow2048 = false, baselineSha256 = PACKAGE_13,
+    report = null, installed = null, allowPartitionTable = false, allow2048 = false, baselineSha256 = PACKAGE_13,
     maxBytes = MAX_PLAN_BYTES, createdAt = new Date().toISOString(),
 } = {}) {
     const { sectorSize, mbr } = dumpGeometry(dump, record);
@@ -79,11 +83,22 @@ export function makePlan(dump, record, patched, {
     check(sectorSize === 512 || (sectorSize === 2048 && allow2048),
         `This iPod uses ${sectorSize}-byte sectors. Writing them has been rehearsed on lab images but not booted in the emulator; add --allow-2048-sectors only after reviewing that.`);
     const before = firmwareOf(dump, sectorSize);
-    if (report) {
-        const osos = before.layout.images.find(image => image.tag === 'osos');
-        checkBuild(before.partition.subarray(osos.contentStart, osos.contentEnd), patched, report);
+    const current = before.layout.images.find(image => image.tag === 'osos');
+    const currentBytes = current && before.partition.subarray(current.contentStart, current.contentEnd);
+    let accepted = baselineSha256;
+    if (installed) {
+        check(sha256(installed.stock) === baselineSha256, "The stock OSOS given is not Apple's accepted baseline");
+        checkBuild(installed.stock, installed.osos, installed.report);
+        check(currentBytes?.equals(installed.osos), 'The OSOS on this iPod is not the installed build given');
+        if (report) checkBuild(installed.stock, patched, report);
+        accepted = sha256(installed.osos);
+    } else {
+        check(before.layout.osos?.sha256 === baselineSha256 || before.layout.problems.length > 0,
+            `The installed OSOS is not the accepted baseline (${before.layout.osos?.identity}); ` +
+            'to upgrade an installed GaryOS build, give --installed-build and --stock-osos');
+        if (report && currentBytes) checkBuild(currentBytes, patched, report);
     }
-    const install = installOsos(dump, patched, { sectorSize, baselineSha256 });
+    const install = installOsos(dump, patched, { sectorSize, baselineSha256: accepted, inPlaceOnly: Boolean(installed) });
 
     const steps = [];
     const oldSectors = [];
@@ -180,14 +195,21 @@ function main() {
         options: {
             dump: { type: 'string' }, build: { type: 'string' }, out: { type: 'string' },
             'expect-osos-sha256': { type: 'string' }, 'allow-partition-table': { type: 'boolean' },
-            'allow-2048-sectors': { type: 'boolean' },
+            'allow-2048-sectors': { type: 'boolean' }, 'installed-build': { type: 'string' }, 'stock-osos': { type: 'string' },
         },
     });
     check(values.dump && values.build && values.out,
-        'usage: --dump DUMP --build BUILD_FOLDER --out NEW_PLAN_FOLDER [--expect-osos-sha256 HASH] [--allow-partition-table] [--allow-2048-sectors]');
+        'usage: --dump DUMP --build BUILD_FOLDER --out NEW_PLAN_FOLDER [--expect-osos-sha256 HASH] [--allow-partition-table] ' +
+        '[--allow-2048-sectors] [--installed-build OLD_BUILD_FOLDER --stock-osos STOCK_OSOS]');
+    check(!values['installed-build'] === !values['stock-osos'], '--installed-build and --stock-osos go together');
     const { dump, record } = readDump(values.dump);
-    const patched = fs.readFileSync(path.join(path.resolve(values.build), 'osos-vsync.bin'));
-    const report = JSON.parse(fs.readFileSync(path.join(path.resolve(values.build), 'report.json'), 'utf8'));
+    const readBuild = folder => ({
+        osos: fs.readFileSync(path.join(path.resolve(folder), 'osos-vsync.bin')),
+        report: JSON.parse(fs.readFileSync(path.join(path.resolve(folder), 'report.json'), 'utf8')),
+    });
+    const { osos: patched, report } = readBuild(values.build);
+    const installed = values['installed-build'] &&
+        { ...readBuild(values['installed-build']), stock: fs.readFileSync(path.resolve(values['stock-osos'])) };
     if (values['expect-osos-sha256']) {
         check(sha256(patched) === values['expect-osos-sha256'].toLowerCase(),
             'This build is not byte-identical to the rehearsed one; check the compiler version');
@@ -195,7 +217,7 @@ function main() {
     let result;
     try {
         result = makePlan(dump, record, patched, {
-            report, allowPartitionTable: values['allow-partition-table'], allow2048: values['allow-2048-sectors'],
+            report, installed: installed || null, allowPartitionTable: values['allow-partition-table'], allow2048: values['allow-2048-sectors'],
         });
     } catch (error) {
         if (error.plan) console.log(JSON.stringify({ status: 'Plan only; not saved', ...summarize(error.plan) }, null, 2));

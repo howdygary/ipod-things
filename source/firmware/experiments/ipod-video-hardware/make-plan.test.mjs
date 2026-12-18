@@ -109,3 +109,53 @@ test('Mac backup support never enables a GaryOS installation plan, even with bot
         report, allowPartitionTable: true, allow2048: true, ...synthetic(stock),
     }), /Mac-formatted APM dumps are read-only/);
 });
+
+/** The dump of a drive whose head is a plan's result: the iPod after that plan was written. */
+function installedDump(fixture, final) {
+    const drive = Buffer.from(fixture.drive);
+    final.copy(drive);
+    return dumpOf({ ...fixture, drive });
+}
+
+function upgradeFixture() {
+    const fixture = syntheticDrive({ hibe: 0x2000, slackBytes: 0x4000 });
+    const first = patchedOsos(fixture);
+    const { dump, record } = dumpOf(fixture);
+    const installedHead = makePlan(dump, record, first.patched, { report: first.report, ...synthetic(first.stock) }).final;
+    return { fixture, first, installedHead, now: installedDump(fixture, installedHead), installed: { osos: first.patched, report: first.report, stock: first.stock } };
+}
+
+test('upgrades an installed build in place, proven against the stock OSOS; rsrc, aupd and the hibernation area stay put', () => {
+    const { fixture, first, installedHead, now, installed } = upgradeFixture();
+    const next = patchedOsos(fixture, { extra: 0xa00 });
+    const { plan, final } = makePlan(now.dump, now.record, next.patched, { report: next.report, installed, ...synthetic(first.stock) });
+    assert.equal(plan.strategy, 'in place');
+    assert.equal(plan.partitionTable, false);
+    assert.deepEqual(plan.osos, { from: sha256(first.patched), to: sha256(next.patched), bytes: next.patched.length, sites: 2 });
+    const start = fixture.firmwareStart;
+    const [before, after] = [installedHead, final].map(head => readFirmwareLayout(head.subarray(start, start + fixture.firmwareBytes), { sectorSize: 512 }));
+    assert.deepEqual(after.problems, []);
+    assert.equal(after.osos.sha256, sha256(next.patched));
+    for (const tag of ['rsrc', 'aupd', 'hibe']) {
+        const [was, is] = [before, after].map(layout => layout.images.find(image => image.tag === tag));
+        assert.equal(is.devOffset, was.devOffset, `${tag} stays put`);
+    }
+    assert.equal(plan.steps.at(-1).lba, Math.floor((start + 0x4200) / 512), 'The directory is written last');
+});
+
+test('refuses an upgrade it cannot prove or fit', () => {
+    const { fixture, first, now, installed } = upgradeFixture();
+    const next = patchedOsos(fixture, { extra: 0xa00 });
+    const upgrade = (options, patched = next.patched) =>
+        makePlan(now.dump, now.record, patched, { report: next.report, installed, ...synthetic(first.stock), ...options });
+    assert.throws(() => upgrade({ installed: null }), /not the accepted baseline.*--installed-build/);
+    const wrongStock = Buffer.from(first.stock);
+    wrongStock[0] ^= 1;
+    assert.throws(() => upgrade({ installed: { ...installed, stock: wrongStock } }), /not Apple's accepted baseline/);
+    const other = patchedOsos(fixture, { extra: 0x400 });
+    assert.throws(() => upgrade({ installed: { ...installed, osos: other.patched, report: other.report } }), /not the installed build given/);
+    assert.throws(() => upgrade({ installed: { ...installed, report: { ...first.report, outputSha256: sha256(other.patched) } } }),
+        /does not match its build report/);
+    const big = patchedOsos(fixture, { extra: 0x2000 });
+    assert.throws(() => upgrade({ report: big.report }, big.patched), /must fit in place.*aupd/);
+});

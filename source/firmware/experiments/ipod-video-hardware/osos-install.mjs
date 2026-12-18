@@ -82,9 +82,10 @@ function verifyStage(head, stage, before, { sectorSize, ososSha256, movable }) {
 
 /**
  * `head` is a dump from LBA 0 to the music volume; it is not modified. Returns the strategy and
- * one buffer per stage, each a whole head as it should be once that stage is written.
+ * one buffer per stage, each a whole head as it should be once that stage is written. With
+ * `inPlaceOnly` (an upgrade from an installed build), only the in-place strategy is allowed.
  */
-export function installOsos(head, patched, { sectorSize, baselineSha256 = PACKAGE_13 }) {
+export function installOsos(head, patched, { sectorSize, baselineSha256 = PACKAGE_13, inPlaceOnly = false }) {
     const before = firmwareOf(head, sectorSize);
     const { layout } = before;
     check(layout.problems.length === 0, `The firmware partition is not understood: ${layout.problems.join('; ')}`);
@@ -106,6 +107,11 @@ export function installOsos(head, patched, { sectorSize, baselineSha256 = PACKAG
         const stage = Buffer.from(head);
         writeOsos(stage.subarray(before.start, before.end), layout, osos, patched, sectorSize);
         return finish('in place', [stage], []);
+    }
+    if (inPlaceOnly) {
+        const blockers = conflicts(layout, osos.contentStart, ososEnd, ['osos']);
+        refuse(`An upgrade must fit in place, and the new OSOS (${hex(patched.length)} bytes) would ` +
+            (ososEnd > partitionBytes ? 'run past the end of partition 0' : `reach ${blockers.join(' and ')}`));
     }
 
     const blocking = conflicts(layout, osos.contentStart, ososEnd, ['osos', 'rsrc']);
