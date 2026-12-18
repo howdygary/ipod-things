@@ -1,12 +1,15 @@
-# iPod Video FLAC decoder (experimental, not integrated)
+# iPod Video FLAC (experimental, opt-in)
 
-**This is a working standalone decoder, not native FLAC playback in GaryOS's Music menus.**
-It decodes direct FLAC bytes into small PCM buffers, without conversion or an intermediate
-WAV file. Host sanitizer tests and standalone ARM7TDMI emulator execution compare the output
-sample for sample, including independently encoded FLAC. Apple's 1.3 playback ABI is not yet
-established: no playback hook, database change, firmware patch or installer is provided here.
-The [Video sync](../ipod-video-sync/README.md) still excludes FLAC. Existing MP3/AAC/ALAC
-handling and the GaryOS firmware build inputs are unchanged.
+**Direct FLAC now reaches Apple's native Music-menu PCM/DMA/FIFO path, bit-exactly, in the
+emulator. Physical sound and hardware readiness are not proven.** The opt-in source bridge
+streams compressed `.flac` files through Apple's existing PCM player, preserving its UI.
+Only a 44-byte RIFF header exists in memory; there is no intermediate WAV file, complete-track
+PCM allocation or host conversion in the playback path.
+
+The bridge image is **stock Apple 1.3 plus two experimental hooks, not a combined GaryOS
+release or an approved installation candidate**. The default GaryOS recipe is unchanged,
+the [Video sync](../ipod-video-sync/README.md) still excludes FLAC, and no installer or
+production library/indexing change is provided.
 
 ## Decoder contract
 
@@ -18,7 +21,8 @@ It does not reuse the Classic's Apple 2.0.5 reader/output addresses or `.rvx` lo
   compressed frames up to 32 KiB, metadata ending within the first 16 MiB. Other sample
   rates/depths/channel counts are rejected, not resampled or silently downmixed.
 - Constant, verbatim, fixed prediction, narrow/wide LPC, stereo decorrelation, wasted bits,
-  fixed/variable block numbering, and unknown STREAMINFO duration.
+  fixed/variable block numbering, and unknown STREAMINFO duration. The experimental Apple
+  source bridge additionally requires a known, nonzero duration for its virtual PCM length.
 - Caller-owned `struct vflac`: **69,736 bytes on ARM**, including compressed input padding
   and both decoded channels. No heap allocation, mutable global decoder state, filesystem
   dependency or firmware addresses. Allocate the state outside the small playback task stack.
@@ -32,20 +36,22 @@ It does not reuse the Classic's Apple 2.0.5 reader/output addresses or `.rvx` lo
   sample range are checked before any part of that frame is published. A damaged frame
   produces no PCM; preceding valid frames may already have been returned.
 - Decode/I/O errors remain sticky until reopen/seek; every error has a `vflac_message`.
-  A future player adapter must surface them and stop output, not treat them as normal EOF.
+  The source bridge returns native file error 4 and records the decoder error in diagnostics;
+  it does not disguise damaged input as normal EOF.
 - `vflac_seek` resets and decodes from the beginning to the exact sample. Memory stays bounded,
   but work is linear in seek distance; fast seeking/SEEKTABLE acceleration is not implemented.
   Pausing/stopping means not calling read; there is no owned file/buffer to close or free.
 
 No whole-file MD5 verification, ID3-wrapped FLAC, foreign trailing tags, hi-res support,
-DSP/EQ, Apple pause/seek callbacks or physical audio output is claimed.
+real-time/battery guarantees or physical audio output is claimed. Apple's existing PCM/DSP
+path is retained; EQ-on regression and native UI pause/seek behavior remain unverified.
 
 ## Reproducible checks
 
 From the repository root, with Node.js and Clang (including ASan/UBSan):
 
 ```sh
-node --test source/firmware/experiments/ipod-video-flac/vflac.test.mjs
+node --test source/firmware/experiments/ipod-video-flac/*.test.mjs
 ```
 
 Fixtures are synthesized in private temporary directories and removed afterward. Tests cover
@@ -55,6 +61,12 @@ deterministic malformed-frame mutations. On macOS, `afconvert` independently enc
 PCM into real FLAC; decoder output must equal the original PCM byte for byte. WAV is used
 only as that host encoder's test input, not as the decoder's input or an on-device intermediate.
 LeakSanitizer is disabled on macOS, where it is unsupported; ASan and UBSan remain enabled.
+`source.test.mjs` also compiles the actual source adapter with host substitutes for native
+file calls. It checks final positive short reads, byte-unaligned/relative/end seeks, sticky
+I/O and CRC failure recovery, reopen, unsupported formats/modes, non-FLAC passthrough,
+independent simultaneous contexts and paired allocation/destruction/free. These host
+substitutes test adapter behavior, not Apple's ABI; the optional target checks below do that.
+Without their explicitly supplied inputs, target/menu checks are skipped.
 
 For freestanding ARM7TDMI linkage with LLVM tools:
 
@@ -77,38 +89,178 @@ symbols. The check rejects dynamic stack allocation or any single function stack
 4 KiB; that is not a measurement of total playback-task stack depth. Without `VFLAC_TRACE`,
 the check explicitly reports linkage only. Without `VFLAC_TOOLCHAIN`, it is skipped.
 
+### Actual Apple parser experiment (optional, local firmware only)
+
+In addition to both variables above, set `VFLAC_APPLE_OSOS=/absolute/path/to/package-13.osos.bin`
+to run `apple-parser-probe.c`. The test rejects anything except the exact stock OSOS hash
+listed below. It reads the supplied file without changing it and creates a private temporary
+emulator image, replacing its entry point with the test probe. **This image deliberately
+bypasses normal OS initialization; it is not bootable GaryOS and must never be installed.**
+It runs without a drive, disk-write option or NOR, then deletes the temporary image.
+Apple firmware, derived images and disassembly are not checked into the repository.
+
+The probe calls the actual `0x1343b8` RIFF classifier and `0xc4c7c` format parser with a
+test-only source implementing the observed read and seek vtable slots. Its 44-byte in-memory
+RIFF header describes PCM decoded on demand from the original FLAC fixture. It never writes
+a WAV file or holds the complete decoded track. The native parser must return codec 1,
+1,411,200 bit/s, stereo 16-bit 44,100 Hz, data offset 44 and the exact decoded data length.
+After native parsing, unaligned reads and backward seeks through that same source must
+match every expected PCM byte. All six fixture families above, including the independent
+macOS encoder, pass actual ARM execution.
+
+This isolates the parser/callback boundary; the normal-boot bridge experiment below establishes
+the native file-factory/streaming path separately. The parser probe is test glue, not the
+shipping adapter. Its ARM state is 69,808 bytes, excluding stack and fixtures. Only the
+temporary parser image uses code at `0x10736800`, stack at `0x11e00000` and result words at
+`0x11f00000`. The default GaryOS recipe still consumes **zero FLAC payload space**.
+
 With this experiment isolated, rebuilding the existing Video sync recipe reproduced its
 unchanged OSOS SHA-256
 `11cbde3f4a22a205a911120175b08fe7238a4de609ada5827926c7407d172476`.
 The existing guarded-build and sync-policy checks, including case-insensitive FLAC exclusion,
 also pass. This does not upgrade the separately installed, older `82bcfc6a...` build.
 
-## Why playback/indexing remain gated
+## Native source bridge
 
 Apple 2.0.5's Classic integration cannot be transplanted into Video 1.3. Static disassembly
 of a locally supplied, SHA-checked package-13 OSOS
 (`f7b7670bafd1d6ac45effa00b4d314550c030218a953468cfc6057d6d80e6ea7`) establishes:
 
-- The known `0x10b894` "open" candidate builds a track path, allocates a 700-byte object
-  and calls `0xde500`. It is high-level track setup, not an established PCM decoder factory.
-- `0xde500` initializes a stream object (magic `tply`), constructs further objects via
-  `0x1449b8`/`0x1332d4`, and calls `0xec31c`. None establishes the contract for supplying PCM.
-- The RIFF parser near `0xc4c7c` fills file metadata using chunk helpers; finding a WAV
-  parser does not prove that replacing it can create a streaming FLAC decoder.
+- `0x10b894` builds a track path, allocates a 700-byte object and calls `0xde500`.
+  This is high-level track setup, not the PCM decoder factory.
+- `0xde500` initializes a stream object (magic `tply`), constructs objects via
+  `0x1449b8`/`0x1332d4`, and calls `0xec31c`.
+- The source descriptor chain continues through `0x13326c`, `0x1f7d00` and `0x1f79d8`.
+  The last calls `0xd0664`, which classifies a UTF-16 extension via `0xdc8b0` and dispatches
+  WAV/AIFF metadata parsing through `0xc7960`.
+- `0xc7960` constructs a RIFF parser via `0x134924`, obtains a native source through
+  `0x12873c`, and invokes `0xc4c7c` for WAV. Its input is a parser object, not a PCM buffer.
+  The underlying 532-byte native file object uses vtable `0x6662a8`: read at slot `+0x08`
+  (`0x125b94`), seek at `+0x10` (`0x125bec`). Read takes a byte-count pointer and returns
+  status separately. **A positive short read returns success, including the final buffer;
+  status 8 means an empty EOF read.** Returning 8 with a final nonempty buffer made Apple's
+  stream cache discard the tail; the adapter regression explicitly covers this.
+- A normal Music-menu WAV trace reached read `0x125b94` from both the RIFF parser
+  (`0x1346b8`) and the actual streaming cache (`0x216aa8`). Thus the same native source
+  abstraction feeds playback, not merely metadata.
+- The PCM task acquires buffers through `0x8459c`, passes them to `0x24ab48` from
+  `0x23fd48`, then releases/acknowledges consumption through `0x845a4`. The normal-boot FLAC
+  run processes 154 PCM buffers and reaches the same DMA/FIFO output as the WAV control.
+  `0x2403c4` is EQ processing, not a newly identified FLAC decoder factory.
 
-A separate, writable **virtual image copy** containing a synthetic WAV was traced for
-24 emulated seconds with Music-menu selections. It reached `0x10b894` once and `0xc4c7c`
-three times. Other candidate addresses (`0x144684`, `0x15a21c`, `0x159f8c`) were not reached.
-The I2S sink reported FIFO activity but **zero captured frames** (codec/TX gating); this
-is neither a successful WAV playback control nor proof of FLAC output.
+`source-probe.c` intercepts the UTF-16 extension classifier at `0xdc8b0` and file factory at
+`0x1287c8`, for case-insensitive `.flac` paths only. Other formats execute the original entry
+instructions through `source-probe.S` and continue unchanged. FLAC uses an expanded native
+file prefix, an immutable 20-slot vtable, the bounded decoder, virtual read/seek/tell/size
+methods and the native open/close/destructor. Compressed reads call the original native
+methods directly, avoiding recursion. No replacement PCM decoder/output object is guessed.
+It rejects non-read modes, unknown/zero duration, compressed sizes beyond unsigned 32-bit,
+and virtual RIFF sizes beyond signed 32-bit. Seeking remains exact but linear.
 
-Still missing are a verified codec-dispatch hook, decoder object/vtable layout, PCM
-buffer ownership/enqueue contract, executing task/core, and stop/seek/error lifecycle.
-Guessing any of these risks crashes, memory corruption or disruption of existing playback.
-Therefore **do not remove `vs_hidden_file`'s FLAC exclusion or label this installable FLAC
-firmware**. The next integration milestone requires a known-good Apple PCM playback control
-and traces proving those contracts before adding guarded hooks. Actual Apple-menu FLAC
-playback, real-time deadlines, battery use and physical sound remain unproven.
+### Build the isolated experiment
+
+```sh
+VFLAC_TOOLCHAIN=/absolute/path/to/llvm/bin \
+  node source/firmware/experiments/ipod-video-flac/source-probe.mjs \
+  --input /private/package-13.osos.bin --output-dir /private/new-source-experiment
+```
+
+The builder requires the exact stock hash/size, both original entry words, an empty payload
+region, bounded hooks and no unresolved ARM symbols. It refuses an existing output directory
+or output inside Git. Reports include source/header hashes, compiler version and symbol map.
+No individual function may have dynamic stack usage or a frame over 4 KiB; total playback
+task stack depth has not been measured. The optional build test additionally verifies that
+only the two entry words change within the original stock image.
+
+The exercised bridge payload is **12,208 bytes at `0x736800..0x7397b0` (end exclusive)**,
+including static data, with **70,344 bytes per open-source object** excluding native file,
+cache, PCM queue and stack costs. The successful run creates six and deletes five objects;
+one remains owned by the player after EOF. This is not a long-duration leak test.
+The mutable diagnostic array is 12 words; its address is in `source-report.json`.
+Its indices are factory allocations, FLAC opens, virtual reads, failures, last decoder
+error, object bytes, virtual bytes read, seeks, closes, deletes, allocation failures and
+FLAC classifications.
+
+**This range overlaps GaryOS's normal appended payload and the sibling UI work.** Integration
+must link all desired sources once and combine guarded hook tables, reserving their complete
+memory ranges. Never paste either appended payload or patched image over the other.
+
+### Real Music-menu regression (optional)
+
+`menu.test.mjs` synthesizes a four-second stereo tone, independently encodes it with macOS
+`afconvert`, seeds a generic one-track database with the existing host sync and puts its
+location under `iPod_Control/Music/F00`. For the FLAC cases, the virtual library contains only
+the compressed `.flac` and database, not the host encoder's WAV input. This is deliberately
+manual **test-only indexing**, not a change to the production scanner. Entries retain the
+WAV-derived playback metadata/duration while changing their location to `.flac`; production
+FLAC indexing must generate compatible native playback metadata separately.
+
+```sh
+VFLAC_APPLE_OSOS=/private/package-13.osos.bin \
+VFLAC_TOOLCHAIN=/absolute/path/to/llvm/bin \
+VFLAC_MENU_DISK=/private/pristine-stock.img \
+VFLAC_MENU_NOR=/private/synthetic-nor.bin \
+VFLAC_IPOD_BOOT=/absolute/path/to/ipod-boot \
+VFLAC_FIFO_TRACE=/absolute/path/to/diagnostic-trace \
+  node --test source/firmware/experiments/ipod-video-flac/menu.test.mjs
+```
+
+Inputs must be regular files. The test only patches newly created temporary virtual drives;
+it never writes to the supplied firmware/disk/NOR. All drive copies and derived firmware
+are removed afterward. `VFLAC_FIFO_TRACE` must be a local diagnostic emulator that writes
+the **raw, pre-clock-validation FIFO words** to `PCM_DIAG_FIFO_PATH`; an unmodified upstream
+`trace` does not provide that diagnostic interface. The source-only diagnostic patch and
+separate candidate I2C-model patch are retained with the investigation's local artifacts,
+not applied to shared emulator checkouts. No clock/DAC force or capture bypass is used.
+The tested emulator source revision is the one listed in the ARM section above.
+
+| Normal Music-menu case | Verified result |
+|---|---|
+| Direct CD-quality FLAC | All 176,400 stereo frames / 705,600 bytes match the reference contiguously at raw FIFO offset 1,972,224 |
+| Normal WAV with both hooks present | The same complete bit-exact output; zero FLAC adapter allocations/classifications |
+| Corrupted final FLAC frame CRC | Explicit decoder error -7 reaches the native error path; no complete valid-track output |
+| Unsupported STREAMINFO channel layout | Explicit decoder error -4; no reference PCM reaches the FIFO; both allocated objects deleted |
+
+Reference PCM SHA-256:
+`0e468287fb4e3a75cec0d61c57f5167eb541af4b5088a7418dde4db08ebe8713`.
+The exercised stock-only image SHA-256 is
+`d2458ac83efe094c92c28785b902d8d57fd6a9d0c1a68c0cd003969ef6fa27e1`.
+These checks execute real firmware paths, not just linkage/parser tests.
+
+## Remaining gate and proposed hardware test
+
+**Raw FIFO equality is not an audio capture.** Both known-good WAV and direct FLAC still
+produce zero clock-validated frames in this emulator. Investigation found packed I2C-word
+handling and unresolved MCLK/codec-power modelling: the current fixed clock predicts about
+88.2 kHz, although a 12 MHz input would predict about 44.1 kHz; that clock-select encoding is
+not established. The DMA model's fallback 44.1 kHz pacing is not independent clock evidence.
+Fixing packed writes alone does not resolve the clock/power gate.
+
+Physical sound, sustained decoding deadlines, long tracks, seek latency, UI pause/seek/stop,
+EQ settings, low-memory behavior and battery cost remain unproven. MP3/AAC/ALAC dispatch is
+unchanged, but their complete playback regressions on a combined GaryOS image are also
+outstanding. Therefore **retain `vs_hidden_file`'s FLAC exclusion and do not label this an
+installable GaryOS FLAC release**.
+
+The smallest useful hardware trial requires separate owner approval; nothing here installs
+or accesses the iPod:
+
+1. Link the bridge with the chosen GaryOS/UI sources in one reviewed opt-in build, inspect
+   the complete hook/payload map, and repeat these virtual controls. Keep the default scanner
+   gated; prepare only a disposable, manually indexed synthetic test-library copy.
+2. Before any approved write, preserve the current firmware/head and library database,
+   verify their hashes and rehearse a fresh reversible upgrade plan on a virtual copy.
+   The [macOS in-place upgrade/undo procedure](../ipod-video-hardware/MACOS.md) distinguishes
+   restoring the previously installed GaryOS from restoring Apple's original firmware.
+   Existing backups remain read-only during this work.
+3. After approval, compare the short CD-quality FLAC with known-good WAV and ALAC/MP3
+   controls; exercise pause/resume, restart, near-end seek, EOF/next-track, corrupted-input
+   error/recovery and reboot. Record actual sound, responsiveness and memory use. Do not
+   enable general FLAC indexing on the strength of the emulator FIFO alone.
+4. On failure, use that trial's verified reverse plan to restore the previous GaryOS head,
+   restore its matching database and remove only the synthetic test tracks. Confirm the
+   previous firmware hash and ordinary playback. Do not use a factory restore or reuse an
+   old plan whose expected current bytes no longer match.
 
 ## Provenance
 

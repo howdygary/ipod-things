@@ -15,8 +15,9 @@ played. This folder now builds GaryOS with album art, a [sync report](#sync-repo
 running build in place ([upgrading](../ipod-video-hardware/MACOS.md#8-upgrading-an-installed-build)).
 [`copy-music.mjs`](#copying-a-library-copy-musicmjs) copies a library into `Music` as files the
 iPod plays, FLAC converted to Apple Lossless.
-The separate [Video FLAC decoder experiment](../ipod-video-flac/README.md) decodes CD-quality
-FLAC on ARM7, but is not connected to Apple's player; it does not enable FLAC in this build.
+The separate [Video FLAC experiment](../ipod-video-flac/README.md) streams CD-quality FLAC
+through Apple's Music player to bit-exact raw DMA/FIFO output in the emulator. Physical sound
+and combined GaryOS integration remain unproven; it does not enable FLAC in this build.
 Install a build on any device only with the backup, plan approval and recovery steps in
 [`../ipod-video-hardware/HANDOFF.md`](../ipod-video-hardware/HANDOFF.md). Apple's firmware bytes are
 never in this repository; the recipe patches a firmware image you supply, into a folder outside the
