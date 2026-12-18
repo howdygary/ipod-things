@@ -40,7 +40,7 @@ void *fw_alloc(unsigned size)
     assert(size == 340);
     assert(++allocations == 1);
     if (scenario == 10)
-        call("1.3", "RevisionOS: loading");
+        call("1.3", "GaryOS: loading");
     if (scenario == 8)
         return NULL;
     memory = malloc(size);
@@ -62,8 +62,8 @@ int file_open(void *path, void *handle, int zero, unsigned mode)
     assert(path == memory && handle == memory + 0x108);
     assert(zero == 0 && mode == 0x64617461u);
     assert(*(unsigned *)path == 0);
-    assert(strcmp((char *)path + 4, "Revision\\hello.txt") == 0);
-    for (unsigned i = 4 + sizeof("Revision\\hello.txt"); i < 340; ++i)
+    assert(strcmp((char *)path + 4, "GaryOS\\hello.txt") == 0);
+    for (unsigned i = 4 + sizeof("GaryOS\\hello.txt"); i < 340; ++i)
         assert(memory[i] == 0);
     ++opens;
     return scenario == 1 ? -43 : scenario == 2 ? -50 : 0;
@@ -73,11 +73,11 @@ int file_read(void *handle, unsigned *length, void *buffer)
 {
     const char *text = scenario == 5 ? "bad\ttext" :
         scenario == 6 ? "" : scenario == 7 ? "1234567890123456789012345" :
-        scenario == 11 ? "Hello RevisionOS\r\n" :
+        scenario == 11 ? "Hello GaryOS\r\n" :
         scenario == 13 ? "bad\001text" :
         scenario == 14 ? "123456789012345678901234\r\nX" :
         scenario == 15 ? "123456789012345678901234\n\n\n" :
-        scenario == 16 ? "123456789012345678901234\r\n" : "Hello RevisionOS";
+        scenario == 16 ? "123456789012345678901234\r\n" : "Hello GaryOS";
     assert(handle == memory + 0x108 && buffer == memory + 0x138 && *length == 27);
     ++reads;
     *length = scenario == 12 ? 28 : (unsigned)strlen(text);
@@ -101,15 +101,15 @@ int main(int argc, char **argv)
     assert(scenario >= 0 && scenario <= 16);
     call("1.2", "1.2");
     assert(allocations == 0);
-    const char *expected = scenario == 1 ? "1.3 RevisionOS" :
-        scenario == 2 ? "RevisionOS: open error" :
-        scenario == 3 || scenario == 12 ? "RevisionOS: read error" :
-        scenario == 4 ? "RevisionOS: close error" :
-        scenario == 5 || scenario == 13 ? "RevisionOS: text error" :
+    const char *expected = scenario == 1 ? "1.3 GaryOS" :
+        scenario == 2 ? "GaryOS: open error" :
+        scenario == 3 || scenario == 12 ? "GaryOS: read error" :
+        scenario == 4 ? "GaryOS: close error" :
+        scenario == 5 || scenario == 13 ? "GaryOS: text error" :
         scenario == 6 || scenario == 7 || scenario == 14 || scenario == 15 ?
-        "RevisionOS: text size" :
-        scenario == 8 ? "RevisionOS: alloc error" :
-        scenario == 16 ? "123456789012345678901234" : "Hello RevisionOS";
+        "GaryOS: text size" :
+        scenario == 8 ? "GaryOS: alloc error" :
+        scenario == 16 ? "123456789012345678901234" : "Hello GaryOS";
     call("1.3", expected);
     assert(allocations == 1);
     assert(opens == (unsigned)(scenario != 8));

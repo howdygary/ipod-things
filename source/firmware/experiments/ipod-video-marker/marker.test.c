@@ -33,7 +33,7 @@ static void check(const char *value, const char *expected)
 
 int main(void)
 {
-    check("1.3", "1.3 RevisionOS");
+    check("1.3", "1.3 GaryOS");
     check("1.3.1", "1.3.1");
     check("1.2", "1.2");
     check("13", "13");

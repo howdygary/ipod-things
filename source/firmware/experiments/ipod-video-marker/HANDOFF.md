@@ -22,18 +22,21 @@ evidence are in [README.md](README.md).
 | `1c156ed` | First M1b (same hook). Superseded for the same reason. |
 | `2834bd9` | Both markers hook the About version formatter's only call; `virtual-disk.mjs`; emulator results. |
 | This handoff | `HANDOFF.md`, `virtual-disk.mjs --inspect`, `emulator-windows.patch`. |
+| `1e9ed3c` | 2048-byte sector drives: `drive-2048.mjs`, `emulator-2048.patch`, a unit-aware `virtual-disk.mjs`. |
+| GaryOS rename | The markers say GaryOS and read `GaryOS\hello.txt`; the hashes below are the renamed builds. |
 
 | Item | Value |
 |---|---|
 | Accepted input | OSOS from Apple `iPod_13.1.3.ipsw` (package 13): 7,559,680 bytes, SHA-256 `f7b7670bafd1d6ac45effa00b4d314550c030218a953468cfc6057d6d80e6ea7` |
 | Patch | `bl 0x9ee70` at `0x1e8a94` becomes a call to the payload at `0x7358d0` |
-| M1a | Same size. OSOS SHA-256 `e1484c395c802ad1336c5bac9976603b37a819269e0cef3d513ebc8f181cde7e`. Changes **3 disk sectors** on the stock layout. |
-| M1b | 1,536 bytes longer. OSOS SHA-256 `e28813fe0aad576beb77da2070abb740923e8a0203d7b68b8e55478ced44e941`. Changes 10,615 sectors on the emulator's layout, including the partition table. |
+| M1a | Same size. OSOS SHA-256 `e5a6eada51f68d3e2b2ec8de6b587dba360971402d1c9fb2239ba61ece1443c1`. Changes **3 disk sectors** on the stock layout. |
+| M1b | 1,536 bytes longer. OSOS SHA-256 `a3729ce1107a7e7de970b1892d4af41edeaddc1a0f5b0cfd7b645245e0e2d062`. Changes 10,615 sectors on the emulator's layout, including the partition table. |
 
 Files in this directory: `build.mjs` (guarded recipe), `marker.c` and
 `file-marker.c` (payloads) with native tests, `virtual-disk.mjs` (edits copies
-of drive images; `--inspect` reports a layout), `emulator-windows.patch`, and
-`README.md`.
+of drive images; `--inspect` reports a layout), `drive-2048.mjs` (builds a
+5.5G-style emulator drive), `emulator-windows.patch`, `emulator-2048.patch`,
+and `README.md`.
 
 **Never commit, upload or share** Apple IPSWs or OSOS, patched images, iPod
 dumps, emulator drives or screenshots. Keep them outside the repository. The
@@ -116,8 +119,8 @@ foreach ($case in 0..16) { .\file-marker-test.exe $case; if ($LASTEXITCODE) { th
 
 node "$d\build.mjs" --input package-13.osos.bin --output-dir m1a
 node "$d\build.mjs" --variant file --input package-13.osos.bin --output-dir m1b
-(Get-FileHash m1a\patched.osos.bin).Hash   # E1484C39...
-(Get-FileHash m1b\patched.osos.bin).Hash   # E28813FE...
+(Get-FileHash m1a\patched.osos.bin).Hash   # E5A6EADA...
+(Get-FileHash m1b\patched.osos.bin).Hash   # A3729CE1...
 ```
 
 ### Emulator
@@ -159,8 +162,8 @@ $bin = "$work\emu\target\release"
 & "$bin\ipod-boot.exe" make-disk iPod_13.1.3.ipsw stock.img 4194304
 node "$d\virtual-disk.mjs" --disk stock.img --osos m1a\patched.osos.bin --output m1a.img
 node "$d\virtual-disk.mjs" --disk stock.img --osos m1b\patched.osos.bin --output m1b.img
-New-Item -ItemType Directory sample\Revision | Out-Null
-Set-Content sample\Revision\hello.txt 'Hello RevisionOS' -NoNewline -Encoding ascii
+New-Item -ItemType Directory sample\GaryOS | Out-Null
+Set-Content sample\GaryOS\hello.txt 'Hello GaryOS' -NoNewline -Encoding ascii
 & "$bin\ipod-boot.exe" put-files m1b.img sample
 
 # Boots a throwaway copy, opens Settings > About, and prints the final screen's PNG.
@@ -182,7 +185,7 @@ Show-About stock; Show-About m1a; Show-About m1b
 ```
 
 Each run takes about a minute. Expected Version on the About screen: `1.3`,
-`1.3 RevisionOS`, then `Hello RevisionOS`. Each log should report 521, 521 and
+`1.3 GaryOS`, then `Hello GaryOS`. Each log should report 521, 521 and
 522 `ata commands`. This boot enters RetailOS directly; it does not run Apple's
 bootloader. See the optional section at the end.
 
@@ -283,13 +286,13 @@ other difference.
    - refuse any plan containing LBA 0. M1a does not need it.
 2. Run it elevated. Eject the iPod safely, then reset it by holding Menu +
    Select until the Apple logo appears.
-3. Check that Settings > About shows `1.3 RevisionOS`. Also play a song, browse
+3. Check that Settings > About shows `1.3 GaryOS`. Also play a song, browse
    the menus, and reset twice more.
 4. The owner decides whether to keep it or run `--restore`.
 
 ## H6: M1b, later and with separate approval
 
-M1b reads `/Revision/hello.txt` (see README). Its larger OSOS moves `rsrc` and
+M1b reads `/GaryOS/hello.txt` (see README). Its larger OSOS moves `rsrc` and
 `aupd`. Without enough slack, it also grows partition 0 in the partition table.
 Do it only after M1a works on the device, using the same compare, write and
 verify tool. Its restore source is the original dump.

@@ -6,10 +6,10 @@ physical-device behavior has been validated. The supported RevisionOS Classic
 installer is unchanged. To continue on a machine the iPod can connect to, start
 with [HANDOFF.md](HANDOFF.md).
 
-- **M1a** (default): Settings > About shows `1.3 RevisionOS` instead of `1.3`.
-- **M1b** (`--variant file`): About shows the text of `/Revision/hello.txt` on
+- **M1a** (default): Settings > About shows `1.3 GaryOS` instead of `1.3`.
+- **M1b** (`--variant file`): About shows the text of `/GaryOS/hello.txt` on
   the data volume, read once per boot through Apple's own allocator and file
-  APIs. If the file is unavailable, it falls back to `1.3 RevisionOS`.
+  APIs. If the file is unavailable, it falls back to `1.3 GaryOS`.
 
 Other labels, playback, files, and boot logic are not intentionally changed.
 Neither variant loads RevisionOS core or extensions.
@@ -65,9 +65,10 @@ substitutes text only when the result is exactly `1.3`.
 
 An earlier revision instead replaced the generic label's draw pointer at
 `0x677a14`. In the emulator that hook ran and M1b read its file, but the label
-had already been sized for `1.3`, so `Hello RevisionOS` was clipped to `He`
-and `1.3 RevisionOS` rendered exactly like stock `1.3`. Substituting before the
-provider stores the text lets layout size the new value.
+had already been sized for `1.3`, so M1b's file text was clipped to its first
+two characters and M1a's marker rendered exactly like stock `1.3`.
+Substituting before the provider stores the text lets layout size the new
+value.
 
 ## Placement and RAM bounds
 
@@ -85,10 +86,10 @@ starting at `0x10000000`. Neither variant assumes 64 MiB or changes Apple's RAM
 detection. This is not proof against all runtime overwrites, DMA, or
 actual-board differences.
 
-With LLVM 23.1.4, M1a is 127 bytes, uses an 8-byte stack frame, and has two
+With LLVM 23.1.4, M1a is 123 bytes, uses an 8-byte stack frame, and has two
 resolved relocations: the call to `0x9ee70` and a pointer to its marker
 string. The candidate OSOS SHA-256 is
-`e1484c395c802ad1336c5bac9976603b37a819269e0cef3d513ebc8f181cde7e`.
+`e5a6eada51f68d3e2b2ec8de6b587dba360971402d1c9fb2239ba61ece1443c1`.
 Different toolchains must be reviewed again; inspect the emitted reports.
 
 ## M1b: cached file-read seed
@@ -101,7 +102,7 @@ lazy, cached loads.
 
 The verified calls are allocator `0x25a974`, free `0x25a8e4`, open `0x08f38c`,
 read `0x08f464`, and close `0x08f184`. The path is encoded as
-`Revision\hello.txt` at offset 4 of a zero-initialized `0x108`-byte record, with
+`GaryOS\hello.txt` at offset 4 of a zero-initialized `0x108`-byte record, with
 a separate `0x30`-byte handle and read mode `0x64617461` (`data`). A successful
 open is followed by one read and one close, including when reading fails.
 There is no file-write call, but Apple's read-open/close internals have not
@@ -111,7 +112,7 @@ The file must contain 1-24 printable ASCII bytes after trimming trailing CR/LF,
 and at most 26 bytes total. A 27-byte probe detects oversized content without
 silently accepting its prefix. Empty, oversized, control-character, and
 non-ASCII contents produce explicit error labels. EOF status `-39` is accepted.
-An unavailable open (`-43`) displays `1.3 RevisionOS`; other open, allocation,
+An unavailable open (`-43`) displays `1.3 GaryOS`; other open, allocation,
 read, and close failures display their respective error labels. **The stock
 read-open adapter at `0xa449c` maps any negative backend open result to `-43`
 at `0xa44f0`: this fallback is not proof the file was merely absent.**
@@ -127,13 +128,13 @@ firmware partition built from this package has no free space after OSOS, so
 any container must move `rsrc` and `aupd`; see the emulator section. Do not pass
 it to the raw-write mechanism discussed below.
 
-With LLVM 23.1.4, M1b is 768 bytes at `[0x7358d0, 0x735bd0)`, including exactly
-four initialized writable cache bytes at `0x735bcc`, and uses a 40-byte stack
+With LLVM 23.1.4, M1b is 732 bytes at `[0x7358d0, 0x735bac)`, including exactly
+four initialized writable cache bytes at `0x735ba8`, and uses a 40-byte stack
 frame. No BSS, startup initializer, additional mutable section, or runtime
 helper is linked; the recipe checks the cache starts at zero. There are six
 resolved firmware-call relocations and ten internal pointer relocations. The
 candidate OSOS SHA-256 is
-`e28813fe0aad576beb77da2070abb740923e8a0203d7b68b8e55478ced44e941`.
+`a3729ce1107a7e7de970b1892d4af41edeaddc1a0f5b0cfd7b645245e0e2d062`.
 
 ## Local checks
 
@@ -183,8 +184,8 @@ ipod-boot put-files C:\Private\lab\m1b.img C:\Private\lab\sample-files
 trace 30000000000 --osos-from-disk --disk=C:\Private\lab\work.img --disk-writable --boot-osos --flash=C:\Private\lab\synthetic-nor.bin --sysinfo=0x02000000 --bcm --pmu --until=22s --wheel=<script> --bcm-film=e0000:140:f0:2M:C:\Private\lab\film
 ```
 
-The ROM identity is deliberately fake. `sample-files\Revision\hello.txt` holds
-`Hello RevisionOS`. Boot a fresh copy (`work.img`) each time: the run writes
+The ROM identity is deliberately fake. `sample-files\GaryOS\hello.txt` holds
+`Hello GaryOS`. Boot a fresh copy (`work.img`) each time: the run writes
 the drive. `--osos-from-disk` without `--cold-boot` is the high-level boot the
 emulator's window uses; the `warm` recipe is a different memory map. The
 wheel script, in simulated time, picks English, moves four rows with one
@@ -196,24 +197,26 @@ wheel script, in simulated time, picks English, moves four rows with one
 
 `virtual-disk.mjs` edits a **copy** of an emulator drive image, never a device.
 It works in the drive's logical sectors (512 or 2048 bytes) and requires the
-drive's OSOS to match the package-13 baseline and its checksums to reproduce. M1a is replaced in place; for M1b it moves `rsrc` and `aupd` by
-`0x600` and grows partition 0 by three sectors, only into verified-empty space
-before the data partition. It then reads every image back. `--inspect FILE`
-reports a drive image's or disk dump's layout, OSOS identity, and spare room
-without writing.
+drive's OSOS to match the package-13 baseline and its checksums to reproduce.
+M1a is replaced in place; for M1b it moves `rsrc` and `aupd` by `0x600` and
+grows partition 0 by three sectors, only into verified-empty space before the
+data partition. It then reads every image back. `--inspect FILE` reports a
+drive image's or disk dump's layout, OSOS identity, and spare room without
+writing.
 
 | Drive | About > Version | ATA commands |
 |---|---|---|
 | stock | `1.3` | 521 |
-| M1a | `1.3 RevisionOS` | 521 |
-| M1b, no file | `1.3 RevisionOS` | 521 |
-| M1b, `Hello RevisionOS` | `Hello RevisionOS` | 522 |
-| M1b, 39-byte file | `RevisionOS: text size` | 522 |
+| M1a | `1.3 GaryOS` | 521 |
+| M1b, no file | `1.3 GaryOS` | 521 |
+| M1b, `Hello GaryOS` | `Hello GaryOS` | 522 |
+| M1b, 39-byte file | `GaryOS: text size` | 522 |
+| M1b, a tab and an accented letter | `GaryOS: text error` | 522 |
 
 Every settled screen before About — boot logo, language list, each main-menu
-highlight, and Settings — is pixel-identical to stock in all three marker
-runs. Reopening About gives an identical frame and still only one extra ATA
-command per boot. The emulator has no audio, uses synthesized co-processor
+highlight, and Settings — is pixel-identical to stock in every marker run.
+Reopening About gives an identical frame and still only one extra ATA command
+per boot. The emulator has no audio, uses synthesized co-processor
 replies and a high-level boot instead of Apple's bootloader, and models
 neither a flash adapter nor this iPod's board. A successful emulator run is not
 evidence that a device write is safe.
