@@ -13,7 +13,9 @@
  *   0x1ed2d0  blne 0xb4a64 (reload after disk mode) -> vs_usb_hook: noted, then the loader
  *   0x1e8a94  bl 0x9ee70 (About version text) -> vs_version_hook: "1.3 GaryOS"
  * After the songs, vart.c brings the album art up to date (ArtworkDB and thumbnails), and the
- * location hook marks the songs it gave art as having art while Apple parses.
+ * location hook marks the songs it gave art as having art while Apple parses. Then vphoto.c
+ * turns the JPEGs in Photos into Apple's Photo Database, which Apple loaded before the hook ran:
+ * after a change the hook has it loaded again (0xa2458), as it does for the ArtworkDB.
  * No RevisionOS core, extension or folder is needed. */
 #include <stdarg.h>
 #include <stddef.h>
@@ -81,11 +83,22 @@ struct vs_diag {
     uint32_t report_len;
     uint32_t flacs_left, others_left;    /* audio files in Music the iPod cannot play, left out */
     uint32_t notices;                    /* notices shown, all runs */
+    /* the photos (vphoto.c) of the last run */
+    int32_t photo_rc;                    /* 0 ran, 1 not run (no Photos folder, or nothing moved), 2 no memory, -1 failed */
+    uint32_t photo_trigger;              /* VS_T_* */
+    int32_t photo_recover;               /* vp_recover() at this load */
+    uint32_t photo_memsz, photo_usec;
+    uint32_t photo_reloads;              /* Photo Database loads asked of Apple after a change */
+    uint32_t photo_heap_before, photo_heap_after, photo_reload_usec;   /* around the last of them */
+    uint32_t photo_hold;                 /* the Hold switch at the end of the last run */
+    struct vp_result photo;
+    struct vp_check photo_check;
 };
 enum { VS_T_SYNC = 0, VS_T_VOLUME = 1, VS_T_LISTING = 2 };
 struct vs_diag vs_diag = { 0x47445356u, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, { 0 }, 0, 0, { 0 }, { 0 },
                            0, 0, 0, 0, 0, 0, { 0 }, 0, 0, 0, 0, 0, 0, { 0 }, { 0 }, 0, 0, 0, 0, { 0 }, 0, 0,
-                           1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, 3, 0, 0, 0, 0 };
+                           1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, 3, 0, 0, 0, 0,
+                           1, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, { 0 } };
 enum { E_OPEN, E_OPEN_RW, E_CREATE, E_WRITE, E_DELETE, E_RENAME, E_FIND, E_MKDIR };
 
 static char *vs_strcpy(char *d, const char *s)
@@ -680,6 +693,20 @@ int art_mkdir(const char *path)
     return vol_call(FW_VOL_MKDIR, p, NULL) ? -1 : 0;
 }
 
+/* ---- vphoto.c's port ---- */
+int vp_open_rw(const char *path) { return art_open_rw(path); }
+int vp_mkdir(const char *path) { return art_mkdir(path); }
+uint32_t vp_usec(void) { return FW_USEC; }
+int vp_hold(void) { return !(FW_GPIOA_IN & FW_HOLD_BIT); }
+
+int vp_stat(const char *path, uint32_t *size, uint32_t *mtime)
+{
+    char p[0x104];
+    int dir = 0;
+    if (!vs_ospath(p, path, sizeof p) || vs_stat(p, size, mtime, &dir) != 0) return -1;
+    return dir ? 1 : 0;
+}
+
 static void vs_folder_listed(void);
 struct vs_dent { char *name; uint32_t size, mtime; int dir; };
 struct vs_dir {
@@ -944,6 +971,26 @@ void art_progress(uint32_t done, uint32_t total)
     vs_progress("Adding artwork", done, total, 0);
 }
 
+/* vphoto.c, before each photo it decodes: "Adding Photos", n of m and the time left. */
+void vp_progress(uint32_t done, uint32_t total, uint32_t secs_left)
+{
+    uint8_t *srv;
+    uint16_t *fb;
+    int layer;
+    uint32_t t = FW_USEC;
+    if (t - vs_ui.t0 < 1500000u) return;
+    if (vs_ui.shown && t - vs_ui.last < 250000u && done < total) return;
+    if (!vs_screen(&srv, &fb, &layer)) return;
+    if (!vs_ui.shown) {
+        vs_ui.shown = 1;
+        if ((vs_ui.saved = fw_malloc(VS_W * VS_H * 2u))) memcpy(vs_ui.saved, fb, VS_W * VS_H * 2u);
+    }
+    vs_draw_photos(fb, done, total, secs_left);
+    vs_present(srv, layer);
+    vs_ui.last = t;
+    vs_diag.screens++;
+}
+
 void ls_status(const char *msg)
 {
     size_t i;
@@ -1047,6 +1094,7 @@ struct vs_check {
 
 static struct vs_check vs_last;             /* the check file as this run found it */
 static int vs_have_last;
+static int vs_check_current;                /* the check file holds what this run left: refresh its hints */
 static uint32_t vs_db_size, vs_db_mtime;    /* the database before this run */
 
 static uint32_t vs_check_sum(const struct vs_check *c)
@@ -1200,28 +1248,53 @@ static void vs_notice(const struct vs_report *rep)
         vs_ui.shown = 1;
         if ((vs_ui.saved = fw_malloc(VS_W * VS_H * 2u))) memcpy(vs_ui.saved, fb, VS_W * VS_H * 2u);
     }
-    vs_draw_notice(fb, VS_NOTICE_TITLE, l, VS_NOTICE_HINT);
+    vs_draw_notice(fb, vs_report_title(rep, lines), l, VS_NOTICE_HINT);
     vs_present(srv, layer);
     vs_diag.notices++;
     for (t0 = FW_USEC; FW_USEC - t0 < VS_NOTICE_USEC;) {}
 }
 
+/* The music sync's report is written with the photo step's, once both have run (vs_report_flush). */
+static struct { int want, outcome, db_code; const struct ls_result *r; } vs_rq;
+
 static void vs_report_run(int outcome, int db_code, const struct ls_result *r)
+{
+    vs_rq.want = 1;
+    vs_rq.outcome = outcome;
+    vs_rq.db_code = db_code;
+    vs_rq.r = r;
+}
+
+/* photo: the photo step's part is due (changes or a problem); music: a Music folder is there. */
+static void vs_report_flush(int photo, int music)
 {
     struct vs_report rep;
     int i;
+    if (!vs_rq.want && !photo) return;
     memset(&rep, 0, sizeof rep);
-    rep.outcome = outcome;
-    rep.db_code = db_code;
-    rep.r = r;
-    rep.art_rc = vs_diag.art_rc;
-    rep.art = &vs_diag.art;
-    rep.flacs = vs_diag.flacs_left = vs_left.flacs;
-    rep.others = vs_diag.others_left = vs_left.others;
-    rep.names = vs_left.names;
-    for (i = 0; i < vs_left.names; i++) rep.name[i] = vs_left.name[i];
+    if (vs_rq.want) {
+        rep.outcome = vs_rq.outcome;
+        rep.db_code = vs_rq.db_code;
+        rep.r = vs_rq.r;
+        rep.art_rc = vs_diag.art_rc;
+        rep.art = &vs_diag.art;
+        rep.flacs = vs_diag.flacs_left = vs_left.flacs;
+        rep.others = vs_diag.others_left = vs_left.others;
+        rep.names = vs_left.names;
+        for (i = 0; i < vs_left.names; i++) rep.name[i] = vs_left.name[i];
+        rep.music = VS_MUSIC_REPORTED;
+    } else {
+        rep.music = music ? VS_MUSIC_SAME : VS_MUSIC_NONE;
+    }
+    if (photo) {
+        rep.photo = &vs_diag.photo;
+        rep.photo_rc = vs_diag.photo_rc;
+    }
+    vs_progress_begin();
     vs_report_write(&rep);
     vs_notice(&rep);
+    vs_progress_end();
+    vs_rq.want = 0;
 }
 
 static void vs_sync_run(int usb, int art_current)
@@ -1256,11 +1329,7 @@ static void vs_sync_run(int usb, int art_current)
     vs_diag.seed_rc = k = vs_database(music, t0 ^ mtime, &size, &mtime);
     if (!music || k < 0) {
         vs_diag.rc = !music ? 1 : 3;
-        if (music) {
-            vs_progress_begin();
-            vs_report_run(VS_OUT_DATABASE, k, NULL);
-            vs_progress_end();
-        }
+        if (music) vs_report_run(VS_OUT_DATABASE, k, NULL);
         return;
     }
     vs_db_size = size;
@@ -1281,6 +1350,7 @@ static void vs_sync_run(int usb, int art_current)
             now.boots = vs_last.boots + 1;
             now.sum = vs_check_sum(&now);
             vs_diag.check_saved += vs_write_inplace(VS_CHECK, &now, (long)sizeof now) == 0;
+            vs_check_current = 1;
             vs_diag.trigger = VS_T_VOLUME;
             vs_diag.rc = 0;
             vs_diag.usec = FW_USEC - t0;
@@ -1289,9 +1359,7 @@ static void vs_sync_run(int usb, int art_current)
     }
     if (!(mem = vs_scratch(&memsz))) {
         vs_diag.rc = 2;
-        vs_progress_begin();
         vs_report_run(VS_OUT_NO_MEMORY, 0, NULL);
-        vs_progress_end();
         return;
     }
     vs_diag.mem_base = (uint32_t)(uintptr_t)mem;
@@ -1327,12 +1395,143 @@ static void vs_sync_run(int usb, int art_current)
     vs_dc_end();
     if (rc < 0 || vs_diag.trigger != VS_T_LISTING)   /* an unchanged listing: the last report stands */
         vs_report_run(rc < 0 ? VS_OUT_FAILED : VS_OUT_SYNCED, 0, &r);
-    if (rc >= 0) vs_check_save();
+    if (rc >= 0) { vs_check_save(); vs_check_current = 1; }
     vs_progress_end();
     vs_diag.rc = rc < 0 ? -1 : 0;
     vs_diag.r = r;
     vs_diag.memsz = memsz;
     vs_diag.usec = FW_USEC - t0;
+}
+
+/* ---- photos ----
+ * After the music sync, with its scratch free and the folder cache gone (the photo step writes in
+ * the Photos folder it lists, which the cache must not hold). When it runs is decided as for the
+ * music, with a check file of its own: after disk mode always; at a start only when the volume's
+ * hints or the Photo Database moved, photos were left for later, or every eighth start. vp_sync()
+ * then compares the Photos listing with the last run's and reads nothing more when they match. */
+struct vs_pcheck {
+    uint32_t magic, version;
+    struct vp_check vp;
+    uint32_t fs_free, fs_hint0, fs_hint1, boots, sum;
+};
+#define VS_PCHECK       "/iPod_Control/iTunes/PhotoFolderSync.check"
+#define VS_PCHECK_MAGIC 0x4b435056u         /* 'VPCK' */
+#define VS_PCHECK_VER   1u
+
+static struct vs_pcheck vs_plast;
+static int vs_pcheck_current, vs_photo_report;
+
+static uint32_t vs_pcheck_sum(const struct vs_pcheck *c)
+{
+    const uint32_t *w = (const uint32_t *)c;
+    uint32_t s = 0x9e3779b9u, i;
+    for (i = 0; i < offsetof(struct vs_pcheck, sum) / 4; i++) s = (s ^ w[i]) * 16777619u;
+    return s;
+}
+
+static int vs_pcheck_read(struct vs_pcheck *c)
+{
+    int fd = ls_open_r(VS_PCHECK), ok;
+    if (fd < 0) return 0;
+    ok = ls_fsize(fd) == (long)sizeof *c && ls_read(fd, c, (long)sizeof *c) == (long)sizeof *c;
+    ls_close(fd);
+    return ok && c->magic == VS_PCHECK_MAGIC && c->version == VS_PCHECK_VER && c->sum == vs_pcheck_sum(c);
+}
+
+static void vs_pcheck_write(struct vs_pcheck *c)
+{
+    struct vs_check v;
+    c->magic = VS_PCHECK_MAGIC;
+    c->version = VS_PCHECK_VER;
+    vs_fs_stats(&v);
+    c->fs_free = v.fs_free;
+    c->fs_hint0 = v.fs_hint0;
+    c->fs_hint1 = v.fs_hint1;
+    c->sum = vs_pcheck_sum(c);
+    if (vs_write_inplace(VS_PCHECK, c, (long)sizeof *c) >= 0) vs_pcheck_current = 1;
+}
+
+static void vs_photo_run(int usb)
+{
+    struct vs_pcheck now;
+    struct vp_check out;
+    uint32_t t0 = FW_USEC, memsz = 0, ds = 0, dm = 0;
+    int have_last, rc, i;
+    void *mem;
+    vs_diag.photo_rc = 1;
+    vs_diag.photo_trigger = VS_T_SYNC;
+    vs_pcheck_current = vs_photo_report = 0;
+    memset(&vs_diag.photo, 0, sizeof vs_diag.photo);
+    if (!vs_dir_exists("Photos", NULL)) return;      /* no Photos folder: no Photo Database of ours either */
+    have_last = vs_pcheck_read(&vs_plast);
+    if (!usb && have_last) {
+        struct vs_check v;
+        vs_fs_stats(&v);
+        if (vp_stat(VP_DB, &ds, &dm) != 0) ds = dm = 0;
+        if (v.fs_free == vs_plast.fs_free && v.fs_hint0 == vs_plast.fs_hint0 && v.fs_hint1 == vs_plast.fs_hint1 &&
+            ds == vs_plast.vp.db_size && dm == vs_plast.vp.db_mtime && !vs_plast.vp.pending && vs_plast.boots + 1 < VS_LIST_EVERY) {
+            now = vs_plast;
+            now.boots++;
+            vs_pcheck_write(&now);
+            vs_diag.photo_trigger = VS_T_VOLUME;
+            vs_diag.photo_usec = FW_USEC - t0;
+            return;
+        }
+    }
+    if (!(mem = vs_scratch(&memsz))) {
+        vs_diag.photo_rc = 2;
+        vs_photo_report = 1;
+        return;
+    }
+    vs_progress_begin();
+    rc = vp_sync("", mem, memsz, have_last ? &vs_plast.vp : NULL, &out, &vs_diag.photo);
+    for (i = 0; i < VS_NFD; i++)
+        if (fds[i].used) ls_close(i);
+    fw_free(mem);
+    vs_progress_end();
+    vs_diag.photo_rc = rc < 0 ? -1 : 0;
+    vs_diag.photo_memsz = memsz;
+    vs_diag.photo_hold = (uint32_t)vp_hold();
+    if (vs_diag.photo.listed) vs_diag.photo_trigger = VS_T_LISTING;
+    if (rc >= 0) {
+        memset(&now, 0, sizeof now);
+        now.vp = vs_diag.photo_check = out;
+        vs_pcheck_write(&now);
+    }
+    {
+        int left = 0;
+        for (i = 0; i < VP_SKIP_N; i++) left += vs_diag.photo.skipped[i];
+        vs_photo_report = rc < 0 || (!vs_diag.photo.listed && (vs_diag.photo.wrote || left || vs_diag.photo.postponed));
+    }
+    vs_diag.photo_usec = FW_USEC - t0;
+}
+
+/* The check files this run left hold the volume's hints as they were when each was written; the
+ * runs after them (photos, the report) may have moved them since. Rewritten in place (which moves
+ * nothing), they say what the volume is now, so this run's own writes never make the next start
+ * list again. */
+static void vs_checks_refresh(void)
+{
+    struct vs_check c, v;
+    vs_fs_stats(&v);
+    if (vs_check_current && vs_check_read(&c) &&
+        (c.fs_free != v.fs_free || c.fs_hint0 != v.fs_hint0 || c.fs_hint1 != v.fs_hint1)) {
+        c.fs_free = v.fs_free;
+        c.fs_hint0 = v.fs_hint0;
+        c.fs_hint1 = v.fs_hint1;
+        c.sum = vs_check_sum(&c);
+        vs_diag.check_saved += vs_write_inplace(VS_CHECK, &c, (long)sizeof c) == 0;
+    }
+    if (vs_pcheck_current) {
+        struct vs_pcheck p;
+        if (vs_pcheck_read(&p) && (p.fs_free != v.fs_free || p.fs_hint0 != v.fs_hint0 || p.fs_hint1 != v.fs_hint1)) {
+            p.fs_free = v.fs_free;
+            p.fs_hint0 = v.fs_hint0;
+            p.fs_hint1 = v.fs_hint1;
+            p.sum = vs_pcheck_sum(&p);
+            vs_write_inplace(VS_PCHECK, &p, (long)sizeof p);
+        }
+    }
 }
 
 /* ---- long track locations ----
@@ -1466,23 +1665,46 @@ static void vs_art_reload(uint8_t *lib)
     vs_diag.art_reloads++;
 }
 
+/* Apple loaded the Photo Database before the sync ran (0xa2458 from 0xb4b38): after a change, it
+ * loads the new one (0xa2458 unloads the one in use first; none in use when the file is gone). */
+static void vs_photo_reload(uint8_t *lib)
+{
+    uint32_t t0;
+    if (!lib) return;
+    vs_diag.photo_heap_before = fw_heap_free();
+    t0 = FW_USEC;
+    fw_photo_load(lib, 0, "Photos\\Photo Database");
+    vs_diag.photo_reload_usec = FW_USEC - t0;
+    vs_diag.photo_heap_after = fw_heap_free();
+    vs_diag.photo_reloads++;
+}
+
 /* lib: the music library object (the loader's r4). */
 void vs_before_parse(uint8_t *lib)
 {
-    int usb = vs_after_usb != 0, current;
+    int usb = vs_after_usb != 0, current, music;
     vs_after_usb = 0;
     vs_path_new_library();
     vs_diag.art_rc = 1;
     vs_diag.art_marked = 0;
     memset(&vs_diag.art, 0, sizeof vs_diag.art);
+    vs_rq.want = 0;
+    vs_check_current = 0;
     vs_diag.art_recover = art_recover("");      /* an ArtworkDB replace cut short, before all else */
+    vs_diag.photo_recover = vp_recover("");     /* and a Photo Database replace */
     current = art_load("");                     /* the songs with art, and whether that is current */
     vs_sync_run(usb, current);
     if (vs_diag.art_rc == 0) current = art_load("");
     vs_diag.art_load = current;
     vs_diag.art_flags = (uint32_t)art_flag_count();
+    vs_photo_run(usb);
+    music = vs_dir_exists("Music", NULL);
+    vs_report_flush(vs_photo_report, music);
+    vs_checks_refresh();
     if (vs_diag.art_recover > 0 || (vs_diag.art_rc == 0 && (vs_diag.art.wrote || vs_diag.art.recovered > 0)))
         vs_art_reload(lib);
+    if (vs_diag.photo_recover > 0 || (vs_diag.photo_rc == 0 && (vs_diag.photo.wrote || vs_diag.photo.recovered > 0)))
+        vs_photo_reload(lib);
 }
 
 /* The loader's bl to the iTunesDB parse comes here: run the sync, then the parse with the

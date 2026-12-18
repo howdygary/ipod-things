@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Guarded, local-only recipe for the iPod Video music folder sync (package-13 OSOS only). It
-// builds the payload, appends it after Apple's image in the extended area iPod5.5Firm uses
-// (0x736800 up to 0x7F8000) and changes six checked words of Apple's code. Output goes only to
+// builds the payload (the music sync, album art and photos), appends it after Apple's image in the
+// extended area iPod5.5Firm uses (0x736800 up to 0x7F8000) and changes six checked words of
+// Apple's code. Output goes only to
 // a fresh folder outside this worktree; Apple bytes never enter Git.
 //   node build.mjs --input package-13.osos.bin --output-dir OUT
 import assert from 'node:assert/strict';
@@ -81,7 +82,7 @@ export const fw13 = Object.freeze({
     fw_fat_drive: 0x27c444, fw_fat_root: 0x27aea8, fw_fat_component: 0x27c3b4,
     fw_fat_is_dot: 0x27b744, fw_fat_is_dotdot: 0x27b798, fw_fat_resolve_rest: 0x27a2b4,
     fw_load_music_db: 0x0b4a64, fw_disp_bind: 0x164878, fw_disp_dirty: 0x16492c, fw_disp_flush: 0x1650f8,
-    fw_version_format: 0x09ee70, fw_art_load: 0x0a1ff0,
+    fw_version_format: 0x09ee70, fw_art_load: 0x0a1ff0, fw_photo_load: 0x0a2458,
 });
 
 export function sha256(bytes) {
@@ -173,6 +174,7 @@ function build() {
 
     run('clang', [...cflags, '-Oz', '-c', path.join(source, 'vsync.c'), '-o', out('vsync.o')]);
     run('clang', [...cflags, '-Oz', '-c', path.join(source, 'vart.c'), '-o', out('vart.o')]);
+    run('clang', [...cflags, '-Oz', '-c', path.join(source, 'vphoto.c'), '-o', out('vphoto.o')]);
     // the album art decoder (foldersync's rbjpeg and its dither table), at -O2: it runs per cover
     const foldersync = path.join(source, 'foldersync');
     run('clang', [...cflags, '-O2', '-c', path.join(foldersync, 'rbjpeg.c'), '-o', out('rbjpeg.o')]);
@@ -200,7 +202,7 @@ SECTIONS {
 ASSERT(__vs_end <= 0x${recipe.limit.toString(16)}, "Payload too large")
 `, { flag: 'wx' });
     run('ld.lld', ['-m', 'armelf', '--no-undefined', '--fatal-warnings', '--gc-sections', '--emit-relocs',
-        '-T', out('vsync.ld'), out('vsync.o'), out('vart.o'), out('rbjpeg.o'), out('dither565.o'), out('rt.o'),
+        '-T', out('vsync.ld'), out('vsync.o'), out('vart.o'), out('vphoto.o'), out('rbjpeg.o'), out('dither565.o'), out('rt.o'),
         '-o', out('vsync.elf')]);
     const elf = fs.readFileSync(out('vsync.elf'));
     assert.equal(elf.toString('hex', 0, 7), '7f454c46010101', 'Expected little-endian ELF32');
@@ -223,7 +225,7 @@ ASSERT(__vs_end <= 0x${recipe.limit.toString(16)}, "Payload too large")
 
     const output = applyPayload(input, payload, symbols);
     fs.writeFileSync(out('osos-vsync.bin'), output, { flag: 'wx' });
-    const stack = ['vsync', 'vart', 'rbjpeg'].flatMap(name => fs.readFileSync(out(`${name}.su`), 'utf8').split(/\r?\n/))
+    const stack = ['vsync', 'vart', 'vphoto', 'rbjpeg'].flatMap(name => fs.readFileSync(out(`${name}.su`), 'utf8').split(/\r?\n/))
         .filter(Boolean).map(line => line.split('\t')).map(([fn, bytes]) => [fn.split(':').at(-1), Number(bytes)])
         .sort((a, b) => b[1] - a[1]).slice(0, 8);
     const report = {
@@ -232,7 +234,7 @@ ASSERT(__vs_end <= 0x${recipe.limit.toString(16)}, "Payload too large")
         payloadSha256: sha256(payload),
         outputBytes: `0x${output.length.toString(16)}`,
         payload: { base: `0x${recipe.base.toString(16)}`, bytes: payload.length, bss: symbols.__vs_end - symbols.__vs_bss },
-        symbols: Object.fromEntries([...recipe.sites.map(site => site.hook), 'vs_diag', 'ls_sync_stream', 'art_sync']
+        symbols: Object.fromEntries([...recipe.sites.map(site => site.hook), 'vs_diag', 'ls_sync_stream', 'art_sync', 'vp_sync']
             .map(name => [name, `0x${symbols[name].toString(16)}`])),
         sites: recipe.sites.map(site => ({
             at: `0x${site.at.toString(16)}`,

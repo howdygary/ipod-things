@@ -1,22 +1,27 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* What a music sync did, written for people: the text of "GaryOS Sync Report.txt" at the top of
  * the iPod's drive, and the notice the iPod shows when songs were left out or the library could
- * not be updated. Pure (host-tested in vsync_util.test.c); vsync.c writes and shows them. */
+ * not be updated; with a Photos section when the photo step (vphoto.c) found changes or a problem.
+ * Pure (host-tested in vsync_util.test.c); vsync.c writes and shows them. */
 #ifndef VSYNC_REPORT_H
 #define VSYNC_REPORT_H
 #include <stdint.h>
 
 #include "foldersync/libsync.h"
 #include "vart.h"
+#include "vphoto.h"
 #include "vsync_screen.h"
 
 #define VS_REPORT_FILE  "/GaryOS Sync Report.txt"
-#define VS_REPORT_MAX   4096u     /* the text's room, its end included */
+#define VS_REPORT_MAX   8192u     /* the text's room, its end included */
 #define VS_REPORT_NAMES 5         /* unreadable files named in the report */
 #define VS_REPORT_NAME  100       /* bytes kept of each one's path */
 #define VS_NOTICE_LINE  32
 
 enum { VS_OUT_SYNCED, VS_OUT_FAILED, VS_OUT_NO_MEMORY, VS_OUT_DATABASE };
+/* What the report says of music when it has a Photos section: the music sync's result, nothing
+ * changed since the last report, or no Music folder. */
+enum { VS_MUSIC_REPORTED, VS_MUSIC_SAME, VS_MUSIC_NONE };
 
 struct vs_report {
     int outcome;                       /* VS_OUT_* */
@@ -27,6 +32,9 @@ struct vs_report {
     uint32_t flacs, others;            /* audio files in Music the iPod cannot play, left out */
     int names;                         /* the first of r->skipped, by path */
     const char *name[VS_REPORT_NAMES];
+    int music;                         /* VS_MUSIC_*, when photo is set */
+    int photo_rc;                      /* 0 ran, 2 no memory, -1 failed */
+    const struct vp_result *photo;     /* NULL: no Photos section (the music report as it always was) */
 };
 
 struct vr_text { char *b; uint32_t n, cap; };
@@ -118,21 +126,15 @@ static const char *vr_reason(const struct vs_report *in, const char **line)
     return "the sync stopped at an error (see Details below)";
 }
 
-/* The report, CRLF lines, NUL-terminated within cap; returns its length. */
-static uint32_t vs_report_text(char *buf, uint32_t cap, const struct vs_report *in)
+/* The music sync's part of the report. */
+static void vr_music(struct vr_text *tt, const struct vs_report *in)
 {
     static const struct ls_result none;
-    struct vr_text t = { buf, 0, cap };
+    struct vr_text t = *tt;
     const struct ls_result *r = in->r ? in->r : &none;
     const struct art_result *a = in->art;
     const char *line;
     int k, any = 0;
-    buf[0] = 0;
-    vr_line(&t, "GaryOS music sync report");
-    vr_line(&t, "========================");
-    vr_line(&t, "The iPod writes this file after a music sync that found changes or a problem.");
-    vr_line(&t, "It is replaced each time, and deleting it is fine.");
-    vr_line(&t, "");
     if (in->outcome == VS_OUT_SYNCED) {
         vr_line(&t, r->wrote ? "Result: library updated." : "Result: the library was already up to date.");
         vr_line(&t, "");
@@ -216,6 +218,119 @@ static uint32_t vs_report_text(char *buf, uint32_t cap, const struct vs_report *
     if (in->art_rc != 1) { vr_add(&t, ", art "); vr_num(&t, in->art_rc); }
     if (a && a->msg[0]) { vr_add(&t, " \""); vr_add(&t, a->msg); vr_add(&t, "\""); }
     vr_line(&t, "");
+    *tt = t;
+}
+
+/* "- 3 HEIC photos." and the advice, for one reason a photo was left out */
+static void vr_photo_left(struct vr_text *t, int n, const char *one, const char *many, const char *why)
+{
+    if (!n) return;
+    vr_add(t, "- ");
+    vr_count(t, n, one, many);
+    vr_line(t, why);
+}
+
+/* The photo step's part of the report. */
+static void vr_photos(struct vr_text *t, const struct vs_report *in)
+{
+    static const char convert[] = "  Export them as JPEG (Photos: File > Export; Finder: Quick Actions > Convert\r\n"
+                                  "  Image), or run copy-photos.mjs from the ipod-things repository, which converts\r\n"
+                                  "  and shrinks photos for the iPod.";
+    const struct vp_result *p = in->photo;
+    int k, any = 0, left = 0;
+    for (k = 0; k < VP_SKIP_N; k++) left += p->skipped[k];
+    vr_line(t, "Photos");
+    vr_line(t, "------");
+    if (in->photo_rc == 0) {
+        vr_line(t, p->wrote ? "Result: Photo Library updated." : "Result: the Photo Library was already up to date.");
+        vr_add(t, "Photos (JPEG files) in the Photos folder: ");
+        vr_num(t, p->photos);
+        vr_line(t, "");
+        vr_add(t, "Changes: ");
+        vr_num(t, p->added); vr_add(t, " added, ");
+        vr_num(t, p->updated); vr_add(t, " updated, ");
+        vr_num(t, p->moved); vr_add(t, " moved or renamed, ");
+        vr_num(t, p->removed); vr_line(t, " removed");
+        vr_add(t, "In the Photo Library: ");
+        vr_count(t, p->library, "photo", "photos");
+        vr_add(t, " in ");
+        vr_count(t, p->albums, "album", "albums");
+        vr_line(t, p->foreign ? " (with the photos iTunes put on the iPod)" : "");
+        if (p->postponed) {
+            vr_add(t, "Left for later: ");
+            vr_count(t, p->postponed, "photo", "photos");
+            vr_line(t, ", because Hold was on. They are added at the next sync");
+            vr_line(t, "with Hold off (eject the iPod, or restart it).");
+        }
+    } else {
+        vr_add(t, "Result: Photo Library NOT updated: ");
+        vr_add(t, in->photo_rc == 2 ? "there was not enough free memory" : p->msg[0] ? p->msg : "an error");
+        vr_line(t, ".");
+        vr_line(t, "The photos already on the iPod were kept as they were. The sync tries again");
+        vr_line(t, "each time the iPod leaves disk mode.");
+    }
+    vr_line(t, "");
+    vr_line(t, "Not added to the Photo Library:");
+    if (left) any = 1;
+    vr_photo_left(t, p->skipped[VP_SKIP_HEIC], "HEIC photo.", "HEIC photos.", " The iPod shows JPEG photos only.");
+    if (p->skipped[VP_SKIP_HEIC]) vr_line(t, convert);
+    vr_photo_left(t, p->skipped[VP_SKIP_PNG], "PNG image.", "PNG images.", " The iPod shows JPEG photos only.");
+    if (p->skipped[VP_SKIP_PNG]) vr_line(t, convert);
+    vr_photo_left(t, p->skipped[VP_SKIP_PROGRESSIVE], "progressive JPEG.", "progressive JPEGs.",
+                  " The iPod reads baseline JPEG (copy-photos.mjs makes one).");
+    vr_photo_left(t, p->skipped[VP_SKIP_OTHER], "image", "images",
+                  " in a format the iPod can't show (GIF, TIFF, RAW, CMYK JPEG and the like).");
+    vr_photo_left(t, p->skipped[VP_SKIP_LARGE], "photo", "photos",
+                  " too large for the iPod's memory (over 12 MB): copy-photos.mjs shrinks them.");
+    vr_photo_left(t, p->skipped[VP_SKIP_DAMAGED], "photo", "photos", " could not be read (damaged, or a copy cut short).");
+    vr_photo_left(t, p->skipped[VP_SKIP_LIMIT], "photo", "photos", " over the limit of 10,000 photos.");
+    for (k = 0; k < p->names && k < VP_NAMES; k++) {
+        vr_add(t, "    ");
+        vr_line(t, p->name[k]);
+    }
+    if (left > k) {
+        vr_add(t, "    and ");
+        vr_num(t, left - k);
+        vr_line(t, " more");
+    }
+    if (!any) vr_line(t, in->photo_rc == 0 ? "- nothing: every photo in Photos is in the Photo Library."
+                                           : "- nothing known (the sync did not finish).");
+    vr_line(t, "");
+    vr_add(t, "Details: photos ");
+    vr_num(t, in->photo_rc);
+    if (p->msg[0]) { vr_add(t, " \""); vr_add(t, p->msg); vr_add(t, "\""); }
+    vr_add(t, ", decoded ");
+    vr_num(t, (int)p->decoded);
+    vr_add(t, " in ");
+    vr_num(t, (int)(p->decode_usec / 1000u));
+    vr_line(t, " ms");
+}
+
+/* The report, CRLF lines, NUL-terminated within cap; returns its length. */
+static uint32_t vs_report_text(char *buf, uint32_t cap, const struct vs_report *in)
+{
+    struct vr_text t = { buf, 0, cap };
+    buf[0] = 0;
+    if (!in->photo) {
+        vr_line(&t, "GaryOS music sync report");
+        vr_line(&t, "========================");
+        vr_line(&t, "The iPod writes this file after a music sync that found changes or a problem.");
+        vr_line(&t, "It is replaced each time, and deleting it is fine.");
+        vr_line(&t, "");
+        vr_music(&t, in);
+        return t.n;
+    }
+    vr_line(&t, "GaryOS sync report");
+    vr_line(&t, "==================");
+    vr_line(&t, "The iPod writes this file after a sync that found changes or a problem.");
+    vr_line(&t, "It is replaced each time, and deleting it is fine.");
+    vr_line(&t, "");
+    vr_line(&t, "Music");
+    vr_line(&t, "-----");
+    if (in->music == VS_MUSIC_REPORTED) vr_music(&t, in);
+    else vr_line(&t, in->music == VS_MUSIC_NONE ? "There is no Music folder." : "No changes since the last sync.");
+    vr_line(&t, "");
+    vr_photos(&t, in);
     return t.n;
 }
 
@@ -236,23 +351,58 @@ static void vr_notice_count(char *d, uint32_t n, const char *one, const char *ma
     vr_copy(d, b);
 }
 
+/* The photo step's lines of the notice, after k lines of music; the new k. */
+static int vr_photo_notice(const struct vs_report *in, char lines[3][VS_NOTICE_LINE], int k)
+{
+    const struct vp_result *p = in->photo;
+    int left = 0, i;
+    if (!p) return k;
+    if (in->photo_rc != 0) {
+        if (k < 3) vr_copy(lines[k++], "Photo Library not updated");
+        if (k < 3 && in->photo_rc == 2) vr_copy(lines[k++], "Not enough memory");
+        return k;
+    }
+    for (i = 0; i < VP_SKIP_N; i++) left += p->skipped[i];
+    if (k < 3 && left == p->skipped[VP_SKIP_HEIC] && left)
+        vr_notice_count(lines[k++], (uint32_t)left, "HEIC photo not added", "HEIC photos not added");
+    else if (k < 3 && left)
+        vr_notice_count(lines[k++], (uint32_t)left, "photo not added", "photos not added");
+    if (k < 3 && p->postponed) vr_notice_count(lines[k++], (uint32_t)p->postponed, "photo left for later", "photos left for later");
+    return k;
+}
+
 /* The notice's lines after a run (empty when unused); 0 when there is nothing to show. */
 static int vs_report_notice(const struct vs_report *in, char lines[3][VS_NOTICE_LINE])
 {
     const char *line;
     int k = 0, skipped = in->r ? in->r->skipped : 0;
     lines[0][0] = lines[1][0] = lines[2][0] = 0;
+    if (in->photo && in->music != VS_MUSIC_REPORTED) return vr_photo_notice(in, lines, 0) > 0;
     if (in->outcome != VS_OUT_SYNCED) {
         vr_copy(lines[k++], "Library not updated");
         vr_reason(in, &line);
         if (line) vr_copy(lines[k++], line);
         if (in->flacs) vr_notice_count(lines[k++], in->flacs, "FLAC file not added", "FLAC files not added");
+        vr_photo_notice(in, lines, k);
         return 1;
     }
     if (in->flacs) vr_notice_count(lines[k++], in->flacs, "FLAC file not added", "FLAC files not added");
     if (skipped) vr_notice_count(lines[k++], (uint32_t)skipped, "file could not be read", "files could not be read");
     if (in->others) vr_notice_count(lines[k++], in->others, "unsupported file", "unsupported files");
-    return k > 0;
+    return vr_photo_notice(in, lines, k) > 0;
+}
+
+/* The notice's title: what its lines are about. */
+static const char *vs_report_title(const struct vs_report *in, char lines[3][VS_NOTICE_LINE])
+{
+    int music = 0, photo = 0, k;
+    if (!in->photo) return "Music Sync";
+    for (k = 0; k < 3; k++) {
+        if (!lines[k][0]) continue;
+        if (vr_has(lines[k], "hoto")) photo = 1;
+        else music = 1;
+    }
+    return music && photo ? "GaryOS Sync" : photo ? "Photo Sync" : "Music Sync";
 }
 
 #define VS_NOTICE_TITLE "Music Sync"
