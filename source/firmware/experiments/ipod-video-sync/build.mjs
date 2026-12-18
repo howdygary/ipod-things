@@ -3,7 +3,7 @@
 // builds the payload, appends it after Apple's image in the extended area iPod5.5Firm uses
 // (0x736800 up to 0x7F8000) and changes six checked words of Apple's code. Output goes only to
 // a fresh folder outside this worktree; Apple bytes never enter Git.
-//   node build.mjs --input package-13.osos.bin --output-dir OUT
+//   node build.mjs --input package-13.osos.bin --output-dir OUT [--flac]
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -11,6 +11,7 @@ import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { flacSites, flacSources, flacDependencies } from '../ipod-video-flac/recipe.mjs';
 
 const source = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(source, '..', '..', '..', '..');
@@ -153,13 +154,20 @@ const cflags = [
     '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-unused-but-set-global',
 ];
 
+export function buildRecipe({ flac = false } = {}) {
+    return flac ? { ...recipe, sites: [...recipe.sites, ...flacSites] } : recipe;
+}
+
 function build() {
-    const { values } = parseArgs({ options: { input: { type: 'string' }, 'output-dir': { type: 'string' } } });
+    const { values } = parseArgs({ options: {
+        input: { type: 'string' }, 'output-dir': { type: 'string' }, flac: { type: 'boolean', default: false },
+    } });
     const inputPath = normalFilePath(values.input);
     const outputPath = normalFilePath(values['output-dir']);
     assert(fs.statSync(inputPath).isFile(), 'Input must be a regular OSOS file');
     const input = fs.readFileSync(inputPath);
-    validateInput(input);
+    const spec = buildRecipe({ flac: values.flac });
+    validateInput(input, spec);
     checkVendored();
 
     // Resolve the existing parent too, so a repository junction cannot hide the output.
@@ -171,7 +179,8 @@ function build() {
     fs.mkdirSync(destination); // a fresh directory: never overwrite a previous build
     const out = name => path.join(destination, name);
 
-    run('clang', [...cflags, '-Oz', '-c', path.join(source, 'vsync.c'), '-o', out('vsync.o')]);
+    run('clang', [...cflags, ...(values.flac ? ['-DVS_NATIVE_FLAC=1'] : []),
+        '-Oz', '-c', path.join(source, 'vsync.c'), '-o', out('vsync.o')]);
     run('clang', [...cflags, '-Oz', '-c', path.join(source, 'vart.c'), '-o', out('vart.o')]);
     // the album art decoder (foldersync's rbjpeg and its dither table), at -O2: it runs per cover
     const foldersync = path.join(source, 'foldersync');
@@ -179,13 +188,19 @@ function build() {
     run('clang', [...cflags, '-O2', '-c', path.join(foldersync, 'dither565.c'), '-o', out('dither565.o')]);
     // -O2: at -Oz LLVM may turn the 64-bit shift helpers back into calls of themselves
     run('clang', [...cflags, '-O2', '-c', path.join(source, 'rt.c'), '-o', out('rt.o')]);
+    const flacFolder = path.resolve(source, '../ipod-video-flac');
+    const extraObjects = values.flac ? flacSources.map((name, k) => {
+        const object = out(`flac-${k}.o`);
+        run('clang', [...cflags, '-O2', '-c', path.resolve(flacFolder, name), '-o', object]);
+        return object;
+    }) : [];
     fs.writeFileSync(out('vsync.ld'), `
 ENTRY(vs_parse_hook)
 ${Object.entries(fw13).map(([name, value]) => `${name} = 0x${value.toString(16)};`).join('\n')}
 SECTIONS {
   . = 0x${recipe.base.toString(16)};
   .payload : {
-    ${recipe.sites.map(site => `KEEP(*(.text.${site.hook}))`).join(' ')}
+    ${spec.sites.map(site => `KEEP(*(.text.${site.hook}))`).join(' ')}
     *(.text*) *(.rodata*)
     . = ALIGN(4);
     *(.data*)
@@ -201,7 +216,7 @@ ASSERT(__vs_end <= 0x${recipe.limit.toString(16)}, "Payload too large")
 `, { flag: 'wx' });
     run('ld.lld', ['-m', 'armelf', '--no-undefined', '--fatal-warnings', '--gc-sections', '--emit-relocs',
         '-T', out('vsync.ld'), out('vsync.o'), out('vart.o'), out('rbjpeg.o'), out('dither565.o'), out('rt.o'),
-        '-o', out('vsync.elf')]);
+        ...extraObjects, ...(values.flac ? ['-Map', out('vsync.map')] : []), '-o', out('vsync.elf')]);
     const elf = fs.readFileSync(out('vsync.elf'));
     assert.equal(elf.toString('hex', 0, 7), '7f454c46010101', 'Expected little-endian ELF32');
     assert.equal(elf.readUInt16LE(18), 40, 'Expected ARM ELF');
@@ -221,20 +236,26 @@ ASSERT(__vs_end <= 0x${recipe.limit.toString(16)}, "Payload too large")
     assert.equal(payload.length, symbols.__vs_end - recipe.base, 'Binary does not cover the payload');
     assert(payload.subarray(symbols.__vs_bss - recipe.base).every(byte => byte === 0), 'bss must start zeroed');
 
-    const output = applyPayload(input, payload, symbols);
+    const output = applyPayload(input, payload, symbols, spec);
     fs.writeFileSync(out('osos-vsync.bin'), output, { flag: 'wx' });
     const stack = ['vsync', 'vart', 'rbjpeg'].flatMap(name => fs.readFileSync(out(`${name}.su`), 'utf8').split(/\r?\n/))
         .filter(Boolean).map(line => line.split('\t')).map(([fn, bytes]) => [fn.split(':').at(-1), Number(bytes)])
         .sort((a, b) => b[1] - a[1]).slice(0, 8);
+    if (values.flac) for (const name of fs.readdirSync(destination).filter(name => /^flac-.*\.su$/.test(name))) {
+        for (const line of fs.readFileSync(out(name), 'utf8').trim().split(/\r?\n/))
+            assert(!line.includes('dynamic') && Number(line.split('\t')[1]) <= 4096,
+                `Unbounded or excessive FLAC function stack: ${line}`);
+    }
     const report = {
         inputSha256: sha256(input),
         outputSha256: sha256(output),
         payloadSha256: sha256(payload),
         outputBytes: `0x${output.length.toString(16)}`,
         payload: { base: `0x${recipe.base.toString(16)}`, bytes: payload.length, bss: symbols.__vs_end - symbols.__vs_bss },
-        symbols: Object.fromEntries([...recipe.sites.map(site => site.hook), 'vs_diag', 'ls_sync_stream', 'art_sync']
+        symbols: Object.fromEntries([...spec.sites.map(site => site.hook), 'vs_diag', 'ls_sync_stream', 'art_sync',
+            ...(values.flac ? ['flac_source_diagnostics'] : [])]
             .map(name => [name, `0x${symbols[name].toString(16)}`])),
-        sites: recipe.sites.map(site => ({
+        sites: spec.sites.map(site => ({
             at: `0x${site.at.toString(16)}`,
             was: `0x${expectedWord(site).toString(16)}`,
             now: `0x${output.readUInt32LE(site.at).toString(16)}`,
@@ -243,6 +264,13 @@ ASSERT(__vs_end <= 0x${recipe.limit.toString(16)}, "Payload too large")
         largestStackFrames: Object.fromEntries(stack),
         compiler: run('clang', ['--version']).split(/\r?\n/)[0],
         sources: sourceManifest(),
+        ...(values.flac ? {
+            features: { nativeFlac: true },
+            warning: 'OPT-IN HARDWARE TEST BUILD; INSTALLATION REQUIRES SEPARATE OWNER APPROVAL',
+            flac: { sourceBytes: 70344, decoderBytes: 69736, fastSeek: false,
+                files: Object.fromEntries(flacDependencies.map(name =>
+                    [name, sha256(fs.readFileSync(path.resolve(flacFolder, name)))])) },
+        } : {}),
     };
     fs.writeFileSync(out('report.json'), `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' });
     console.log(JSON.stringify(report, null, 2));

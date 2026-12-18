@@ -21,6 +21,91 @@
 #define ST_RD     (64u * 1024u)       /* read window of the old database and the spill file */
 #define ST_SPILL  "/iPod_Control/iTunes/iTunesDB.spill"
 
+#if defined(VS_NATIVE_FLAC) && VS_NATIVE_FLAC
+#include "../ipod-video-flac/vflac.h"
+#define ST_NATIVE_FLAC 0x8000u
+
+static int st_flac_read(void *context, uint32_t offset, void *out, uint32_t bytes)
+{
+    int fd = *(int *)context;
+    /* ls_seek uses signed long on the device; do not wrap an absolute offset. */
+    if (offset > 0x7fffffffu || ls_seek(fd, (long)offset) != (long)offset) return -1;
+    return (int)ls_read(fd, out, (long)bytes);
+}
+
+/* Use the playback validator, not foldersync's broader Classic FLAC support.
+ * The decoder's scratch is borrowed from the sync arena, never the ARM stack. */
+static int st_flac_info(const struct fent *f, uint64_t *samples)
+{
+    struct vflac *d;
+    int fd, rc;
+    int16_t pcm[2];
+    uint32_t frames;
+    size_t save = t_used;
+    /* Native source paths have 256 UTF-16 slots, including the terminator.
+     * Counting UTF-8 bytes is conservative; reserve 20 units for drive prefixes. */
+    if (LS_STRLEN(f->path) > 235u) return 0;
+    LS_SNPRINTF(g_path, sizeof g_path, "%s%s", OP->root, f->path);
+    fd = ls_open_r(g_path);
+    if (fd < 0) return 0;
+    if (ls_fsize(fd) < 0 || (uint64_t)ls_fsize(fd) > 0xffffffffu) {
+        ls_close(fd);
+        return 0;
+    }
+    d = tmem(sizeof *d);
+    if (!d) { ls_close(fd); return fail("out of memory"); }
+    rc = vflac_open(d, st_flac_read, &fd, f->size);
+    *samples = d->total_samples;
+    if (rc > 0 && (!*samples || *samples > (0x7fffffffu - 44u) / 4u ||
+                   d->audio_offset >= f->size))
+        rc = VFLAC_UNSUPPORTED;
+    if (rc > 0) rc = vflac_read(d, pcm, 1, &frames);
+    t_used = save;
+    ls_close(fd);
+    return rc > 0;
+}
+
+/* Keep foldersync's tag/title/album handling, then expose the same native WAV
+ * metadata as the virtual RIFF source. The unused marker tail saves the real
+ * compressed size for update matching; both Apple size fields describe RIFF. */
+static void st_flac_track(struct trk *t, const struct fent *f, uint64_t samples)
+{
+    static const char kind[] = "WAV audio file";
+    uint8_t *h = t->h;
+    uint32_t bytes = 44u + (uint32_t)samples * 4u;
+    p32(h + 24, FT_WAV);
+    h[28] = h[29] = 0;
+    p32(h + 36, bytes);
+    p32(h + 40, (uint32_t)(samples * 1000u / 44100u));
+    p32(h + 56, 1411u);             /* mhit stores kbps, RIFF byte rate is 176400 */
+    p32(h + 0x12c, bytes);
+    if (t->hl >= LS_MARK + 16) {
+        p16(h + LS_MARK + 6, g16(h + LS_MARK + 6) | ST_NATIVE_FLAC);
+        p32(h + LS_MARK + 12, f->size);
+    }
+    for (uint32_t p = 0; p + 40 <= t->ml;) {
+        uint8_t *m = h + t->hl + p;
+        uint32_t n = g32(m + 8);
+        if (n < 40 || n > t->ml - p) break;
+        if (g32(m + 12) == 6) {
+            uint32_t text = (sizeof kind - 1) * 2u, size = 40u + text;
+            uint32_t shrink = n - size;
+            /* Apple advances by the string length, not mhod padding. Compact
+             * the shorter WAV kind or the following location is misaligned. */
+            for (uint32_t j = p + n; j < t->ml; j++)
+                h[t->hl + j - shrink] = h[t->hl + j];
+            p32(m + 8, size);
+            p32(m + 28, text);
+            for (unsigned j = 0; j < sizeof kind - 1; j++) p16(m + 40 + j * 2, kind[j]);
+            t->ml -= shrink;
+            p32(h + 8, t->hl + t->ml);
+            break;
+        }
+        p += n;
+    }
+}
+#endif
+
 struct st_rd { int fd; uint32_t pos, len, size; uint8_t *buf; };
 
 /* Bytes [off, off + n) of the file, n <= ST_RD. NULL on a read error. */
@@ -207,12 +292,23 @@ static int st_parse(void)
             so->flags = 0; so->mflags = 0; so->pad = 0;
             if (needs_rebuild(&t)) so->flags |= SF_REBUILD;
             if (has_marker(&t)) { so->flags |= SF_MARKER; so->mflags = (uint16_t)g16(e + LS_MARK + 6); }
+#if defined(VS_NATIVE_FLAC) && VS_NATIVE_FLAC
+            if (has_marker(&t) && (so->mflags & ST_NATIVE_FLAC))
+                so->size = g32(e + LS_MARK + 12);
+#endif
             if (ehl >= LS_MARK + 16 && !has_marker(&t)) so->flags |= SF_UNMARKED;
             if (has_record(&t, 3)) so->flags |= SF_REC3;
             if (has_record(&t, 4) || has_record(&t, 22)) so->flags |= SF_REC4;
             if (!(so->k = st_keys(e, t.m, t.ml))) return fail("out of memory");
             st_lk[k].k = NULL; st_lk[k].n = 0;
             if (t.ours && mhod_find(t.m, t.ml, 2, &s, &sn)) {
+#if defined(VS_NATIVE_FLAC) && VS_NATIVE_FLAC
+                if (sn >= 10 && g16(s + sn - 10) == '.' &&
+                    (g16(s + sn - 8) | 32) == 'f' && (g16(s + sn - 6) | 32) == 'l' &&
+                    (g16(s + sn - 4) | 32) == 'a' && (g16(s + sn - 2) | 32) == 'c' &&
+                    !(so->mflags & ST_NATIVE_FLAC))
+                    so->flags |= SF_REBUILD;
+#endif
                 /* in tmem with the other keys; a big entry's in amem, its copy going */
                 uint16_t *kb = big ? amem(sn + 2) : tmem(sn + 2);
                 if (!kb) return fail("out of memory");
@@ -442,10 +538,23 @@ static int st_make(const struct fent *f, uint32_t id, const struct trk *old, str
     const struct key *k;
     struct key tmpk;
     uint8_t *ks;
+#if defined(VS_NATIVE_FLAC) && VS_NATIVE_FLAC
+    uint64_t samples = 0;
+    size_t entry_alloc;
+    int native_flac = !f->video && has_ext(f->path, ".flac");
+    if (native_flac) {
+        rc = st_flac_info(f, &samples);
+        if (rc <= 0) return rc;
+    }
+#endif
     T = &slot; NT = 0;
     rc = make_track(f, id, old);
     T = save_t; NT = save_nt;
     if (rc <= 0) return rc;
+#if defined(VS_NATIVE_FLAC) && VS_NATIVE_FLAC
+    entry_alloc = (slot.hl + slot.ml + 7u) & ~(size_t)7;
+    if (native_flac) st_flac_track(&slot, f, samples);
+#endif
     if (slot.h != e) return fail("internal: entry not where expected");
     h = slot.h;
     len = slot.hl + slot.ml;
@@ -470,7 +579,12 @@ static int st_make(const struct fent *f, uint32_t id, const struct trk *old, str
         tmpk.cd = g32(h + 0x5c); tmpk.tn = g32(h + 0x2c);
     }
     {
+#if defined(VS_NATIVE_FLAC) && VS_NATIVE_FLAC
+        /* Compaction changes the serialized length, not the album's arena address. */
+        size_t elen = entry_alloc;
+#else
         size_t elen = (len + 7) & ~(size_t)7;
+#endif
         if (NAL > nal) {
             struct alb *a = &AL[NAL - 1];
             uint8_t *from = e + elen;
@@ -1360,6 +1474,13 @@ static int st_sync(const struct ls_opts *o, struct ls_result *r, const char *spi
             /* not readable now: an entry it already had stays as it was */
             r->skipped++;
             if (st_skip) st_skip(F[f].path);
+#if defined(VS_NATIVE_FLAC) && VS_NATIVE_FLAC
+            /* Never retain a now-unsupported FLAC's stale playable entry. */
+            if (has_ext(F[f].path, ".flac")) {
+                if (so) r->removed++;
+                continue;
+            }
+#endif
             if (so) { st_from_old(&ST[NT++], oi, 0); r->kept++; }
             continue;
         }

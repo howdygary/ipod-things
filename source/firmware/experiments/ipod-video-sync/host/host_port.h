@@ -57,6 +57,9 @@ int ls_readdir(void *dir, struct ls_dirent *e)
     struct stat st;
     while ((de = readdir(h->d))) {
         if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+#ifdef VS_HOST_VIDEO_FILTER
+        if (vs_hidden_file(de->d_name)) continue;
+#endif
         snprintf(full, sizeof full, "%s/%s", h->base, de->d_name);
         if (stat(full, &st)) continue;
         e->name = de->d_name;

@@ -4,6 +4,8 @@
 
 extern const uint8_t fixture_flac[], fixture_pcm[];
 extern const uint32_t fixture_flac_bytes, fixture_pcm_frames;
+extern int flac_classify_registers(const uint16_t *, uint32_t *);
+extern int native_classify_original(const uint16_t *);
 static volatile uint32_t *const report = (volatile uint32_t *)0x11f00000;
 
 struct source;
@@ -115,6 +117,9 @@ static int check_pcm(uint32_t offset)
 
 void vflac_probe(void)
 {
+    static const uint16_t paths[2][8] = {
+        {'T', '.', 'f', 'l', 'a', 'c', 0}, {'T', '.', 'w', 'a', 'v', 0}
+    };
     static const uint8_t header[44] = {
         'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E',
         'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 2, 0,
@@ -126,6 +131,18 @@ void vflac_probe(void)
     report[0] = 0x56464c41;
     report[1] = 0xffffffffu;
     report[4] = sizeof(source);
+    for (unsigned k = 0; k < 2; k++) {
+        uint32_t preserved[7] = {0};
+        int expected = k ? native_classify_original(paths[k]) : 1;
+        if (flac_classify_registers(paths[k], preserved) != expected) {
+            report[1] = __LINE__;
+            return;
+        }
+        for (unsigned n = 0; n < 7; n++) if (preserved[n] != (n + 1) * 0x11) {
+            report[1] = __LINE__;
+            return;
+        }
+    }
     error = vflac_open(&source.decoder, read_at, 0, fixture_flac_bytes);
     report[2] = (uint32_t)error;
     if (error != VFLAC_OK) { report[1] = __LINE__; return; }

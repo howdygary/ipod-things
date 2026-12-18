@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import * as fs from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
+import {buildRecipe, recipe, sha256} from '../ipod-video-sync/build.mjs';
+import {flacSites} from './recipe.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+test('native FLAC build hooks are opt-in and disjoint from the normal sync hooks', () => {
+    assert.equal(buildRecipe(), recipe);
+    assert.equal(buildRecipe({flac: false}), recipe);
+    const enabled = buildRecipe({flac: true});
+    assert.deepEqual(enabled.sites, [...recipe.sites, ...flacSites]);
+    assert.equal(new Set(enabled.sites.map(s => s.at)).size, enabled.sites.length);
+});
+
+test('optional combined build keeps the default hash and links one guarded sync/FLAC image', {
+    skip: !process.env.VFLAC_APPLE_OSOS || !process.env.VFLAC_TOOLCHAIN ?
+        'set VFLAC_APPLE_OSOS and VFLAC_TOOLCHAIN for default/opt-in firmware builds' : false,
+}, () => {
+    const temp = fs.mkdtempSync(path.join(tmpdir(), 'video-flac-combined-'));
+    try {
+        const run = (args, ok = true) => {
+            const r = spawnSync(process.execPath, [path.resolve(here, '../ipod-video-sync/build.mjs'), ...args],
+                {encoding: 'utf8', timeout: 120000, maxBuffer: 8 << 20,
+                    env: {...process.env, PATH: `${process.env.VFLAC_TOOLCHAIN}${path.delimiter}${process.env.PATH}`}});
+            if (ok) assert.equal(r.status, 0, `${r.error?.message || ''}\n${r.stderr}\n${r.stdout}`);
+            return r;
+        };
+        const stock = fs.readFileSync(process.env.VFLAC_APPLE_OSOS);
+        for (const flac of [false, true]) {
+            const output = path.join(temp, flac ? 'flac' : 'default');
+            run(['--input', process.env.VFLAC_APPLE_OSOS, '--output-dir', output, ...(flac ? ['--flac'] : [])]);
+            const image = fs.readFileSync(path.join(output, 'osos-vsync.bin'));
+            const report = JSON.parse(fs.readFileSync(path.join(output, 'report.json')));
+            assert.equal(report.outputSha256, sha256(image));
+            const sites = buildRecipe({flac}).sites;
+            assert.deepEqual(report.sites.map(s => parseInt(s.at, 16)), sites.map(s => s.at));
+            for (const site of report.sites) {
+                assert.equal(image.readUInt32LE(parseInt(site.at, 16)), parseInt(site.now, 16));
+                image.writeUInt32LE(parseInt(site.was, 16), parseInt(site.at, 16));
+            }
+            assert.deepEqual(image.subarray(0, stock.length), stock);
+            assert(report.payload.bytes > 0 && recipe.base + report.payload.bytes <= recipe.limit);
+            if (flac) {
+                assert.equal(report.features.nativeFlac, true);
+                assert(report.symbols.flac_source_diagnostics && report.symbols.vs_diag);
+                assert.equal(report.flac.files['source-probe.c'],
+                    sha256(fs.readFileSync(path.join(here, 'source-probe.c'))));
+                assert(fs.statSync(path.join(output, 'vsync.map')).size > 0);
+            } else {
+                assert.equal(report.outputSha256,
+                    '11cbde3f4a22a205a911120175b08fe7238a4de609ada5827926c7407d172476');
+                assert(!report.symbols.flac_source_factory && !report.features);
+            }
+        }
+        const r = run(['--input', process.env.VFLAC_APPLE_OSOS, '--output-dir', path.join(temp, 'invalid'),
+            '--flac=false'], false);
+        assert.notEqual(r.status, 0);
+        assert(!fs.existsSync(path.join(temp, 'invalid')));
+        assert.deepEqual(fs.readFileSync(process.env.VFLAC_APPLE_OSOS), stock);
+    } finally {
+        fs.rmSync(temp, {recursive: true, force: true});
+    }
+});

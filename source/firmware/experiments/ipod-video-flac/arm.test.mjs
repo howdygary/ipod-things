@@ -46,6 +46,12 @@ test('freestanding ARM7 decoder linkage and optional emulator sample conformance
             mode.object = path.join(temp, `probe-${k}.o`);
             mode.linker = path.join(temp, `probe-${k}.ld`);
             run(tool('clang'), [...common, '-c', path.join(here, mode.probe), '-o', mode.object]);
+            mode.extra = mode.base === 0x10000000 ? [] :
+                ['source-probe.c', 'source-probe.S', 'classify-probe.S'].map((source, n) => {
+                    const object = path.join(temp, `abi-${n}.o`);
+                    run(tool('clang'), [...common, '-c', path.join(here, source), '-o', object]);
+                    return object;
+                });
             writeFileSync(mode.linker, `ENTRY(_start)
 SECTIONS {
   . = 0x${mode.base.toString(16)};
@@ -99,7 +105,7 @@ fixture_pcm: .incbin "expected.pcm"
                 run(tool('clang'), [...common, '-c', assembly, '-o', object], {cwd: temp});
                 const elf = path.join(temp, 'probe.elf'), binary = path.join(temp, 'probe.bin');
                 run(tool('ld.lld'), ['-m', 'armelf', '--no-undefined', '--fatal-warnings', '--gc-sections',
-                    '-T', mode.linker, ...objects, mode.object, object, '-o', elf]);
+                    '-T', mode.linker, ...objects, ...mode.extra, mode.object, object, '-o', elf]);
                 assert.equal(run(tool('llvm-nm'), ['--undefined-only', elf]).trim(), '');
                 const attributes = run(tool('llvm-readelf'), ['-A', elf]);
                 assert.match(attributes, /(?:ARM v4T|v4T)/);

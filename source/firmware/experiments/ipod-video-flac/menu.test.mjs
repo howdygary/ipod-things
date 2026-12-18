@@ -75,30 +75,51 @@ test('optional real Music menus: direct FLAC, WAV fallback and native error path
         run(process.execPath, [path.resolve(here, '../ipod-video-marker/virtual-disk.mjs'),
             '--disk', env.VFLAC_MENU_DISK, '--osos', out('build/emulator-source.osos.bin'),
             '--output', out('base.img')]);
-        const address = report.symbols.flac_source_diagnostics;
+        let combined;
+        if (env.VFLAC_GARYOS_MENU === '1') {
+            run(process.execPath, [path.resolve(sync, 'build.mjs'), '--input', env.VFLAC_APPLE_OSOS,
+                '--output-dir', out('garyos'), '--flac'],
+            {env: {...env, PATH: `${env.VFLAC_TOOLCHAIN}${path.delimiter}${env.PATH}`}});
+            combined = JSON.parse(fs.readFileSync(out('garyos/report.json')));
+            run(process.execPath, [path.resolve(here, '../ipod-video-marker/virtual-disk.mjs'),
+                '--disk', env.VFLAC_MENU_DISK, '--osos', out('garyos/osos-vsync.bin'),
+                '--output', out('garyos-base.img')]);
+        }
         const wheel = '@6s:touch,+100ms:press=select,+200ms:release,' +
             '@10s:touch,+100ms:press=select,+200ms:release,' +
             '@12s:touch,+100ms:rotate=+16,+300ms:release,' +
             '@14s:touch,+100ms:press=select,+200ms:release,' +
             '@17s:touch,+100ms:press=select,+200ms:release';
-        for (const mode of ['flac', 'wav', 'damaged', 'unsupported']) await t.test(mode, () => {
-            const root = out(mode), filename = mode === 'wav' ? 'Control.wav' : 'Control.flac';
-            fs.mkdirSync(path.join(root, 'iPod_Control/Music/F00'), {recursive: true});
-            fs.mkdirSync(path.join(root, 'iPod_Control/iTunes'), {recursive: true});
-            const data = mode === 'wav' ? reference : Buffer.from(compressed);
+        const available = ['flac', 'wav', 'damaged', 'unsupported',
+            ...(combined ? ['drop-flac', 'drop-wav'] : [])];
+        const modes = env.VFLAC_MENU_CASES ? env.VFLAC_MENU_CASES.split(',') : available;
+        assert(modes.length > 0 && modes.every(mode => available.includes(mode)), 'Unknown menu test case');
+        for (const mode of modes) await t.test(mode, () => {
+            const drop = mode.startsWith('drop-'), isWav = mode === 'wav' || mode === 'drop-wav';
+            const root = out(mode), filename = isWav ? 'Control.wav' : 'Control.flac';
+            const music = drop ? 'Music' : 'iPod_Control/Music/F00';
+            fs.mkdirSync(path.join(root, music), {recursive: true});
+            const data = isWav ? reference : Buffer.from(compressed);
             if (mode === 'damaged') data[data.length - 1] ^= 1;
             if (mode === 'unsupported') data[20] &= ~14;
-            fs.writeFileSync(path.join(root, 'iPod_Control/Music/F00', filename), data);
-            fs.writeFileSync(path.join(root, 'iPod_Control/iTunes/iTunesDB'),
-                location(database, `:iPod_Control:Music:F00:${filename}`));
+            fs.writeFileSync(path.join(root, music, filename), data);
+            if (!drop) {
+                fs.mkdirSync(path.join(root, 'iPod_Control/iTunes'), {recursive: true});
+                fs.writeFileSync(path.join(root, 'iPod_Control/iTunes/iTunesDB'),
+                    location(database, `:iPod_Control:Music:F00:${filename}`));
+            }
             const disk = out(`${mode}.img`), fifo = out(`${mode}.fifo`);
-            fs.copyFileSync(out('base.img'), disk, fs.constants.COPYFILE_FICLONE);
+            fs.copyFileSync(out(drop ? 'garyos-base.img' : 'base.img'), disk, fs.constants.COPYFILE_FICLONE);
             run(env.VFLAC_IPOD_BOOT, ['put-files', disk, root]);
+            const activeReport = drop ? combined : report;
+            const address = drop ? parseInt(combined.symbols.flac_source_diagnostics, 16) :
+                report.symbols.flac_source_diagnostics;
             const log = run(env.VFLAC_FIFO_TRACE, ['3000000000', '--osos-from-disk',
                 `--disk=${disk}`, '--disk-writable', '--boot-osos', `--flash=${env.VFLAC_MENU_NOR}`,
                 '--sysinfo=0x02000000', '--bcm', '--pmu', '--until=28s', `--wheel=${wheel}`,
                 '--rtc=2026-12-18T12:00:00', '--battery=100', `--audio-wav=${out(`${mode}.wav`)}`,
-                `--dump-words=0x${address.toString(16)}:48`],
+                `--dump-words=0x${address.toString(16)}:48`,
+                ...(drop ? [`--dump-words=${combined.symbols.vs_diag}:320`] : [])],
             {env: {...env, PCM_DIAG_FIFO_PATH: fifo}});
             assert.match(log, /LAB-RUN-COMPLETE/);
             const words = [...log.matchAll(/^word ([0-9a-f]+) ([0-9a-f]+)$/gm)]
@@ -106,6 +127,11 @@ test('optional real Music menus: direct FLAC, WAV fallback and native error path
                 .map(m => parseInt(m[2], 16));
             assert.equal(words.length, 12, log);
             const raw = fs.readFileSync(fifo), match = raw.indexOf(pcm);
+            if (match < 0 && mode !== 'damaged' && mode !== 'unsupported') {
+                t.diagnostic(log);
+                t.diagnostic(JSON.stringify({mode, words, rawBytes: raw.length,
+                    firstPcmOffset: raw.indexOf(pcm.subarray(0, 8192))}));
+            }
             const error = mode === 'damaged' ? -7 : mode === 'unsupported' ? -4 : 0;
             assert.equal(words[4], error >>> 0, log);
             if (!error) assert(match >= 0, 'The entire reference must reach native FIFO contiguously');
@@ -114,14 +140,28 @@ test('optional real Music menus: direct FLAC, WAV fallback and native error path
                 assert(words[3] > 0 && words[0] > 0, log);
                 if (mode === 'unsupported') assert.equal(raw.indexOf(pcm.subarray(0, 8192)), -1);
             }
-            if (mode === 'wav') assert(words.every(n => n === 0), 'WAV must bypass the adapter');
+            if (isWav) assert(words.every(n => n === 0), 'WAV must bypass the adapter');
             else assert(words[0] >= words[9] && words[0] - words[9] <= 2, log);
+            if (drop) {
+                const syncAddress = parseInt(combined.symbols.vs_diag, 16);
+                const syncWords = [...log.matchAll(/^word ([0-9a-f]+) ([0-9a-f]+)$/gm)]
+                    .filter(m => parseInt(m[1], 16) >= syncAddress && parseInt(m[1], 16) < syncAddress + 48)
+                    .map(m => parseInt(m[2], 16));
+                assert.equal(syncWords[0], 0x47445356, log);
+                assert(syncWords[1] > 0 && syncWords[2] === 0, 'GaryOS must actually run a successful library sync');
+                assert(syncWords[7] > 0 && syncWords[8] === 0, 'The track must be indexed through normal path hooks');
+                if (!isWav) {
+                    assert(words[0] > 0 && words[2] > 0, 'Native reads must use the FLAC source');
+                    assert.equal(words[5], combined.flac.sourceBytes);
+                }
+            }
             const clock = /(\d+) frames kept/.exec(log);
             assert(clock, 'Missing separate clock-validated sink diagnostics');
             t.diagnostic(JSON.stringify({mode, pcmBytes: pcm.length, pcmSha256: sha256(pcm),
                 completePcmOffset: match, nativeError: error,
                 clockValidatedFrames: Number(clock[1]),
-                firmwareSha256: report.sha256, payloadBytes: report.payloadBytes,
+                firmwareSha256: drop ? activeReport.outputSha256 : activeReport.sha256,
+                payloadBytes: drop ? activeReport.payload.bytes : activeReport.payloadBytes,
                 sourceBytes: words[5], allocations: words[0], deletions: words[9]}));
             fs.rmSync(disk);
         });

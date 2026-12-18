@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Opt-in emulator experiment, not part of the GaryOS build or sync policy. */
+/* Native source bridge for the isolated experiment and opt-in GaryOS --flac build. */
 #include "vflac.h"
 #include "../ipod-video-sync/fw13.h"
 
@@ -238,7 +238,7 @@ int flac_source_factory(void *factory, int volume, const uint16_t *path, int mod
     return 0;
 }
 
-int flac_source_classify(const uint16_t *path)
+int flac_source_classify_impl(const uint16_t *path)
 {
     if (is_flac(path)) {
         flac_source_diagnostics[11]++;

@@ -17,7 +17,8 @@ running build in place ([upgrading](../ipod-video-hardware/MACOS.md#8-upgrading-
 iPod plays, FLAC converted to Apple Lossless.
 The separate [Video FLAC experiment](../ipod-video-flac/README.md) streams CD-quality FLAC
 through Apple's Music player to bit-exact raw DMA/FIFO output in the emulator. Physical sound
-and combined GaryOS integration remain unproven; it does not enable FLAC in this build.
+remains unproven. Native playback and indexing are available only in the experimental
+`build.mjs --flac` configuration; the default build below still excludes FLAC.
 Install a build on any device only with the backup, plan approval and recovery steps in
 [`../ipod-video-hardware/HANDOFF.md`](../ipod-video-hardware/HANDOFF.md). Apple's firmware bytes are
 never in this repository; the recipe patches a firmware image you supply, into a folder outside the
@@ -28,7 +29,7 @@ Git worktree.
 When the music library loads (see [When it runs](#when-it-runs)):
 
 - Finds MP3, AAC and Apple Lossless (`.m4a`, `.m4b`, `.mp4`) files anywhere under `Music`
-  (folders nested up to 32 deep; WAV and AIFF too, untested) and reads title, artist, album,
+  (folders nested up to 32 deep; WAV tested in the emulator, AIFF untested) and reads title, artist, album,
   album artist, track and disc number, genre, year, composer and duration from their tags
   (foldersync's `audio_tags.h`).
 - Adds new files, rereads changed ones (size or time), drops deleted ones and keeps unchanged
@@ -45,7 +46,7 @@ When the music library loads (see [When it runs](#when-it-runs)):
   moved or deleted.
 - On a drive iTunes never synced (no `iTunesDB`, `.new` or `.old`) and with a `Music` folder,
   writes an empty database first (`vsync_seed.h`), under a temporary name renamed into place.
-- Leaves out FLAC (Apple's 1.3 cannot play it; convert it with
+- By default, leaves out FLAC (unmodified Apple's 1.3 cannot play it; convert it with
   [`copy-music.mjs`](#copying-a-library-copy-musicmjs)) and the Classic-only `TV Shows` folder. Keeps
   libsync's state in `iPod_Control\iTunes\MusicFolderSync.state`.
 - Makes a playlist of each `.m3u` or `.m3u8` file in a `Playlists` folder at the top of the drive
@@ -403,6 +404,15 @@ what a large library costs every start and every eject. Album art adds Apple's l
 ArtworkDB to each of them: 0.23 s for 5,000 songs with art (see [Emulator results](#emulator-results)).
 
 ## Build and test
+
+**Experimental native FLAC:** `build.mjs --flac` links the bounded decoder, native source
+bridge and FLAC indexing into this same payload. It accepts direct 16-bit stereo 44.1 kHz
+FLAC under `Music`, validates every frame before indexing and reports unsupported files.
+No host conversion or on-device WAV file is used. The default remains unchanged and excludes
+FLAC. First-sync FLAC and ordinary WAV both reach bit-exact raw native DMA/FIFO output in
+the emulator, but physical audio remains unproven. See the [FLAC experiment](../ipod-video-flac/README.md)
+for limits, memory map, optional end-to-end checks, the rehearsed reversible upgrade and
+owner-approval gate. Do not install the candidate without separate approval.
 
 Requires Node.js, LLVM-MinGW (`clang`, `ld.lld`, `llvm-objcopy`, `llvm-nm`, `llvm-readelf`,
 `llvm-objdump`) and, for the emulator, the setup in the marker experiment's README.

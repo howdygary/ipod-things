@@ -181,9 +181,13 @@ static uint32_t vs_report_text(char *buf, uint32_t cap, const struct vs_report *
         any = 1;
         vr_add(&t, "- ");
         vr_count(&t, (int)in->flacs, "FLAC file", "FLAC files");
+#if defined(VS_NATIVE_FLAC) && VS_NATIVE_FLAC
+        vr_line(&t, " could not be indexed by the native FLAC player.");
+#else
         vr_line(&t, ". The iPod Video can't play FLAC: convert them to Apple Lossless");
         vr_line(&t, "  (ALAC, 16-bit) .m4a files and copy those into Music instead. copy-music.mjs");
         vr_line(&t, "  in the ipod-things repository does this.");
+#endif
     }
     if (in->others) {
         any = 1;
@@ -195,7 +199,14 @@ static uint32_t vs_report_text(char *buf, uint32_t cap, const struct vs_report *
         any = 1;
         vr_add(&t, "- ");
         vr_count(&t, r->skipped, "file", "files");
+#if defined(VS_NATIVE_FLAC) && VS_NATIVE_FLAC
+        vr_line(&t, " could not be read or is unsupported:");
+        vr_line(&t, "  Native FLAC needs stereo 16-bit 44100 Hz, a known decoded length <=2 GiB,");
+        vr_line(&t, "  blocks <=4608 samples, frames <=32 KiB and metadata <=16 MiB.");
+        vr_line(&t, "  FLAC paths are limited to 235 UTF-8 bytes including /Music/ (drive prefix reserved).");
+#else
         vr_line(&t, " could not be read (damaged, or not what the name says):");
+#endif
         for (k = 0; k < in->names && k < VS_REPORT_NAMES; k++) {
             vr_add(&t, "    ");
             vr_line(&t, in->name[k][0] == '/' ? in->name[k] + 1 : in->name[k]);

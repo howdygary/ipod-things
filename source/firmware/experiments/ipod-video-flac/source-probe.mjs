@@ -7,13 +7,11 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {spawnSync} from 'node:child_process';
 import {recipe, applyPayload, validateInput, sha256} from '../ipod-video-sync/build.mjs';
+import {flacSites, flacSources, flacDependencies} from './recipe.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../../../..');
-export const sourceRecipe = Object.freeze({...recipe, sites: Object.freeze([
-    Object.freeze({at: 0x1287c8, kind: 'b', word: 0xe92d41f0, hook: 'flac_source_factory'}),
-    Object.freeze({at: 0xdc8b0, kind: 'b', word: 0xe92d40fe, hook: 'flac_source_classify'}),
-])});
+export const sourceRecipe = Object.freeze({...recipe, sites: flacSites});
 
 export function buildSourceProbe(inputPath, outputPath, toolchain) {
     assert(fs.statSync(inputPath).isFile(), 'Input must be a regular firmware file');
@@ -34,8 +32,7 @@ export function buildSourceProbe(inputPath, outputPath, toolchain) {
         '-ffreestanding', '-fno-builtin', '-fno-pic', '-fno-stack-protector', '-fno-unwind-tables',
         '-fno-asynchronous-unwind-tables', '-ffunction-sections', '-fdata-sections', '-fstack-usage',
         '-O2', '-Wall', '-Wextra', '-Werror'];
-    const sources = ['source-probe.c', 'source-probe.S', 'vflac.c', 'runtime.c',
-        '../../extensions/flac/rbflac.c', '../../extensions/flac/rbflac_arm.S', '../ipod-video-sync/rt.c'];
+    const sources = [...flacSources, '../ipod-video-sync/rt.c'];
     const objects = sources.map((source, k) => {
         const object = out(`${k}.o`);
         run('clang', [...flags, '-c', path.resolve(here, source), '-o', object]);
@@ -75,8 +72,8 @@ ASSERT(. <= 0x${recipe.limit.toString(16)}, "Source experiment exceeds payload b
     const payload = fs.readFileSync(out('source.bin'));
     const image = applyPayload(input, payload, symbols, sourceRecipe);
     fs.writeFileSync(out('emulator-source.osos.bin'), image, {flag: 'wx'});
-    const dependencies = [...sources, 'vflac.h', '../../extensions/flac/rbflac.h',
-        '../ipod-video-sync/fw13.h', 'source-probe.mjs', '../ipod-video-sync/build.mjs'];
+    const dependencies = [...new Set([...sources, ...flacDependencies,
+        'source-probe.mjs', '../ipod-video-sync/build.mjs'])];
     const report = {warning: 'EMULATOR EXPERIMENT ONLY; NOT APPROVED FOR INSTALLATION',
         sha256: sha256(image), payloadBytes: payload.length, symbols,
         toolchain: run('clang', ['--version']).trim(),

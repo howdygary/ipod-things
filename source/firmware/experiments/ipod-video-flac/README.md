@@ -6,10 +6,11 @@ streams compressed `.flac` files through Apple's existing PCM player, preserving
 Only a 44-byte RIFF header exists in memory; there is no intermediate WAV file, complete-track
 PCM allocation or host conversion in the playback path.
 
-The bridge image is **stock Apple 1.3 plus two experimental hooks, not a combined GaryOS
-release or an approved installation candidate**. The default GaryOS recipe is unchanged,
-the [Video sync](../ipod-video-sync/README.md) still excludes FLAC, and no installer or
-production library/indexing change is provided.
+The [Video sync](../ipod-video-sync/README.md) builder now offers a **combined, opt-in
+`--flac` hardware-test build**, linking sync, indexing and the bridge once. Its default
+still excludes FLAC and reproduces the unchanged `11cbde3f...` image. The combined build
+is not an approved installation or a hardware-validated release. The separate stock-only
+two-hook experiment remains available for isolating the playback path.
 
 ## Decoder contract
 
@@ -107,6 +108,10 @@ a WAV file or holds the complete decoded track. The native parser must return co
 After native parsing, unaligned reads and backward seeks through that same source must
 match every expected PCM byte. All six fixture families above, including the independent
 macOS encoder, pass actual ARM execution.
+The same probe also checks classifier result passthrough and preservation of distinct
+markers in r1-r7 for FLAC and non-FLAC paths. Apple's entry saves these registers, including
+the normally volatile r1-r3; a plain C replacement broke combined-build WAV playback.
+The assembly entry shim now preserves that extended contract.
 
 This isolates the parser/callback boundary; the normal-boot bridge experiment below establishes
 the native file-factory/streaming path separately. The parser probe is test glue, not the
@@ -172,7 +177,7 @@ No individual function may have dynamic stack usage or a frame over 4 KiB; total
 task stack depth has not been measured. The optional build test additionally verifies that
 only the two entry words change within the original stock image.
 
-The exercised bridge payload is **12,208 bytes at `0x736800..0x7397b0` (end exclusive)**,
+The exercised bridge payload is **12,224 bytes at `0x736800..0x7397c0` (end exclusive)**,
 including static data, with **70,344 bytes per open-source object** excluding native file,
 cache, PCM queue and stack costs. The successful run creates six and deletes five objects;
 one remains owned by the player after EOF. This is not a long-duration leak test.
@@ -181,9 +186,47 @@ Its indices are factory allocations, FLAC opens, virtual reads, failures, last d
 error, object bytes, virtual bytes read, seeks, closes, deletes, allocation failures and
 FLAC classifications.
 
-**This range overlaps GaryOS's normal appended payload and the sibling UI work.** Integration
-must link all desired sources once and combine guarded hook tables, reserving their complete
-memory ranges. Never paste either appended payload or patched image over the other.
+**This standalone range overlaps GaryOS's normal appended payload and the sibling UI work.**
+The combined builder below links sync and FLAC once and combines their guarded sites.
+UI integration must do the same, not paste appended payloads or patched images over one another.
+
+### Combined GaryOS build and indexing
+
+Put the tested LLVM-MinGW 20261020 toolchain first in `PATH`, then:
+
+```sh
+node source/firmware/experiments/ipod-video-sync/build.mjs --flac \
+  --input /private/package-13.osos.bin --output-dir /private/new-garyos-flac
+```
+
+The flag enables both playback and the scanner; there is no indexing-only build that publishes
+unplayable entries. Supported files under `Music` retain their `.flac` paths and tags while the
+database describes the bridge's decoded PCM length and WAV-native format. Compressed sizes
+remain the update/removal fingerprints. Validation decodes every frame before publishing a
+track; unsupported or damaged files are excluded and named in the sync report. This adds
+full-file work during initial indexing and changed-file scans; large-library timing is unproven.
+Paths are limited to 235 UTF-8 bytes including `/Music`, conservatively reserving native
+drive-prefix space. The native kind record is physically compacted to its new string length:
+padding it without moving subsequent records caused Apple's real parser to reject the library.
+
+The exercised combined image is 7,739,392 bytes, SHA-256
+`dab3a881bf97060bf586b84dee3388d045d0583b318ce3b67408002c75b9ae74`.
+Its single payload occupies **`0x736800..0x7615f0`**, 175,600 bytes including 23,512 bytes
+of zero-initialized static storage. Eight guarded Apple words change: the six sync sites plus
+classifier `0xdc8b0` and source factory `0x1287c8`. No code cave or fixed playback RAM is reserved.
+There are 616,976 bytes left below `0x7f8000`, before linking optional UI modules.
+`report.json` records sites, dependency hashes, feature gate and diagnostics; `vsync.map`
+records the complete link. The source object needs 70,344 bytes per open context from
+`fw_malloc`, which selects the calling context's C heap. It is not the UI's direct general
+heap allocation API; whether their backing arenas coincide is unproven.
+
+The final candidate was rehearsed on a regular sparse lab image made from the installed
+`82bcfc6a...` head snapshot, using the
+[in-place upgrade/undo tools](../ipod-video-hardware/MACOS.md#8-upgrading-an-installed-build).
+The guarded plan changed and read back 345 sectors in place, moved no firmware images and
+did not write the partition table. `--restore` read back all 345 reverse writes; all
+75,497,472 snapshot bytes then matched the original head byte for byte. This verifies that
+specific virtual rehearsal, not a fresh device backup or permission to write hardware.
 
 ### Real Music-menu regression (optional)
 
@@ -191,9 +234,12 @@ memory ranges. Never paste either appended payload or patched image over the oth
 `afconvert`, seeds a generic one-track database with the existing host sync and puts its
 location under `iPod_Control/Music/F00`. For the FLAC cases, the virtual library contains only
 the compressed `.flac` and database, not the host encoder's WAV input. This is deliberately
-manual **test-only indexing**, not a change to the production scanner. Entries retain the
-WAV-derived playback metadata/duration while changing their location to `.flac`; production
-FLAC indexing must generate compatible native playback metadata separately.
+manual **test-only indexing** for the isolated bridge. Set `VFLAC_GARYOS_MENU=1` to also build
+combined GaryOS and run `drop-flac`/`drop-wav`: each starts with only `/Music/Control.flac`
+or `.wav`, no database. GaryOS must seed and sync it, open it through Music > Songs and
+deliver the complete reference PCM through the native path. No host-generated database or
+intermediate WAV is present in the FLAC drop case. `VFLAC_MENU_CASES=drop-flac,drop-wav`
+selects just these cases for focused diagnosis.
 
 ```sh
 VFLAC_APPLE_OSOS=/private/package-13.osos.bin \
@@ -220,11 +266,13 @@ The tested emulator source revision is the one listed in the ARM section above.
 | Normal WAV with both hooks present | The same complete bit-exact output; zero FLAC adapter allocations/classifications |
 | Corrupted final FLAC frame CRC | Explicit decoder error -7 reaches the native error path; no complete valid-track output |
 | Unsupported STREAMINFO channel layout | Explicit decoder error -4; no reference PCM reaches the FIFO; both allocated objects deleted |
+| Combined GaryOS, first sync of `/Music/Control.flac` | Successful sync and path hooks; all 705,600 reference bytes at raw FIFO offset 1,972,224 |
+| Combined GaryOS, first sync of ordinary WAV | The same complete output; zero FLAC adapter allocations |
 
 Reference PCM SHA-256:
 `0e468287fb4e3a75cec0d61c57f5167eb541af4b5088a7418dde4db08ebe8713`.
 The exercised stock-only image SHA-256 is
-`d2458ac83efe094c92c28785b902d8d57fd6a9d0c1a68c0cd003969ef6fa27e1`.
+`dead2d4bc2c93f669d3e569c32a71d53748793cdaf368b04ae9aa213ec3611ef`.
 These checks execute real firmware paths, not just linkage/parser tests.
 
 ## Remaining gate and proposed hardware test
@@ -239,15 +287,16 @@ Fixing packed writes alone does not resolve the clock/power gate.
 Physical sound, sustained decoding deadlines, long tracks, seek latency, UI pause/seek/stop,
 EQ settings, low-memory behavior and battery cost remain unproven. MP3/AAC/ALAC dispatch is
 unchanged, but their complete playback regressions on a combined GaryOS image are also
-outstanding. Therefore **retain `vs_hidden_file`'s FLAC exclusion and do not label this an
-installable GaryOS FLAC release**.
+outstanding. Therefore **keep native FLAC default-off and do not label the opt-in candidate
+a hardware-validated GaryOS FLAC release**.
 
 The smallest useful hardware trial requires separate owner approval; nothing here installs
 or accesses the iPod:
 
-1. Link the bridge with the chosen GaryOS/UI sources in one reviewed opt-in build, inspect
-   the complete hook/payload map, and repeat these virtual controls. Keep the default scanner
-   gated; prepare only a disposable, manually indexed synthetic test-library copy.
+1. Review the combined sync/FLAC candidate's complete hook/payload map and virtual results.
+   UI modules are not included in this candidate; adding them requires a new combined build
+   and repeated controls. Keep the default scanner gated; use a disposable library copy
+   with one short synthetic supported FLAC and ordinary playback controls.
 2. Before any approved write, preserve the current firmware/head and library database,
    verify their hashes and rehearse a fresh reversible upgrade plan on a virtual copy.
    The [macOS in-place upgrade/undo procedure](../ipod-video-hardware/MACOS.md) distinguishes
@@ -256,7 +305,7 @@ or accesses the iPod:
 3. After approval, compare the short CD-quality FLAC with known-good WAV and ALAC/MP3
    controls; exercise pause/resume, restart, near-end seek, EOF/next-track, corrupted-input
    error/recovery and reboot. Record actual sound, responsiveness and memory use. Do not
-   enable general FLAC indexing on the strength of the emulator FIFO alone.
+   promote the opt-in to a default on the strength of the emulator FIFO alone.
 4. On failure, use that trial's verified reverse plan to restore the previous GaryOS head,
    restore its matching database and remove only the synthetic test tracks. Confirm the
    previous firmware hash and ordinary playback. Do not use a factory restore or reuse an

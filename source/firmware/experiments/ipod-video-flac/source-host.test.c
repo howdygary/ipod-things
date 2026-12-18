@@ -8,6 +8,7 @@
 static uintptr_t test_native(unsigned address);
 #define NATIVE(address, type) ((type)test_native(address))
 #include "source-probe.c"
+#define flac_source_classify flac_source_classify_impl
 
 static uint8_t *input, *expected;
 static uint32_t input_bytes, expected_bytes;
