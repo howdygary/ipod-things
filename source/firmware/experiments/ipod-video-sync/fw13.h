@@ -58,8 +58,52 @@ void fw_find_close(void *rec);
 #define FW_FIND_SIZE   0x124u
 #define FW_FIND_HANDLE 0x258u             /* set to -1 before the first find, as 0x1c35f0 does */
 
+/* The FAT layer under the find calls (this experiment's disassembly). A cursor (0x1c bytes from a
+ * pool) is {volume, entry object, first sector, sector, index, root flag, block}; the entry object
+ * (84 bytes, from a pool) starts with a copy of the 32-byte directory entry and keeps a reference
+ * count at +0x24. The resolver 0x27a2b0 walks a path from the root one component at a time and
+ * returns a cursor at the last component's entry; every name lookup reads the folder from its
+ * start, so a path under a folder with N entries costs O(N). Callers hold the volume lock. */
+void *fw_fat_vol(uint32_t volidx);                            /* 0 if not mounted */
+void  fw_fat_lock(uint32_t volidx);
+void  fw_fat_unlock(uint32_t volidx);
+/* next entry of the folder `dir` points at matching name (flag 1: pattern), after prev (0: first) */
+void *fw_fat_iter(void *prev, void *dir, const char *name, void *scratch, int flag);
+void  fw_fat_fill(void *rec);                                 /* find record from rec+0x240 */
+uint32_t fw_fat_cluster(void *vol, const void *dirent);       /* first cluster of an entry */
+void  fw_fat_unref(void *entry);
+void *fw_fat_entry_new(void);                                 /* blank entry object */
+void  fw_fat_release(void *cursor);
+void *fw_fat_open_dir(void *cursor);                          /* cursor at "." of the folder */
+const char *fw_fat_drive(uint32_t *volidx, const char *path); /* skips "X:" */
+void *fw_fat_root(void *vol);
+const char *fw_fat_component(char *name, void *scratch, const char *path);
+int   fw_fat_is_dot(const char *name, void *scratch);
+int   fw_fat_is_dotdot(const char *name, void *scratch);
+void *fw_fat_resolve_rest(const char *path);                  /* 0x27a2b0 after its first word */
+#define FW_FIND_VOL    0x128u
+#define FW_FIND_PAT    0x12cu             /* the pattern, as find_first split it (13 bytes) */
+#define FW_FIND_ENTRY  0x240u
+#define FW_FIND_DIR    0x244u
+#define FW_VOL_INDEX   120u               /* u16 in the volume */
+
 /* The music library. A track object is 272 bytes; its location is 36 bytes at +0xb8 with the
  * flag at +0xdc (1: the text follows "iPod_Control\\Music\\"). */
+void fw_load_music_db(void);                                  /* the loader 0xb4a64 (vs_usb_hook) */
+
+/* The display (iPod5.5Firm docs/firmware-functions.md, "The display", and this experiment's
+ * disassembly of 0x1647c0, 0x16471c and 0x169718). The server is a static object, built on first
+ * use (the guard's bit 0); layer N is server + 0x110 + N * 0x90: +0 valid, +4 its CPU framebuffer
+ * (RGB565, 320 x 240). A full update is bind, update (a rectangle), flush. */
+#define FW_DISP_GUARD  (*(volatile uint32_t *)0x1081e0d0u)
+#define FW_DISP_SERVER ((uint8_t *)0x10882c3cu)
+#define FW_DISP_LAYER  (*(volatile uint32_t *)0x1081e0d4u)   /* the UI's layer (0x17ef98 reads it) */
+#define FW_DISP_BOUND  0x6c4u                 /* the layer being presented, 0 when none */
+int fw_disp_bind(void *server, int layer);
+/* marks rows dirty for the next flush: rect (top, left, bottom, right), as the damage callback
+ * 0x17ef98 does; the layer must be bound */
+int fw_disp_dirty(void *server, int layer, const int32_t rect[4]);
+int fw_disp_flush(void *server, int layer);
 int fw_track_set_location(uint8_t *track, const char *s, int n);
 #define FW_TRACK_LOC   0xb8u
 #define FW_TRACK_FLAG  0xdcu

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "../../extensions/foldersync/libsync.h"
+#include "vsync_screen.h"
 #include "vsync_seed.h"
 #include "vsync_util.h"
 
@@ -230,10 +231,71 @@ static void test_seed(void)
     printf("PASS seed and first sync\n");
 }
 
+struct srt { uint32_t key, at; };
+static int srt_key(const void *a, const void *b)
+{
+    uint32_t x = ((const struct srt *)a)->key, y = ((const struct srt *)b)->key;
+    return (x > y) - (x < y);
+}
+static int srt_total(const void *a, const void *b)
+{
+    int c = srt_key(a, b);
+    if (c) return c;
+    return (((const struct srt *)a)->at > ((const struct srt *)b)->at) - (((const struct srt *)a)->at < ((const struct srt *)b)->at);
+}
+
+static void test_sort(void)
+{
+    static struct srt a[1000], ref[1000], tmp[1000];
+    uint32_t r = 12345;
+    for (size_t n = 0; n <= 1000; n = n < 20 ? n + 1 : n * 3 + 7) {
+        if (n > 1000) n = 1000;
+        for (size_t i = 0; i < n; i++) { r = r * 1103515245u + 12345u; a[i].key = (r >> 16) % 37; a[i].at = (uint32_t)i; }
+        memcpy(ref, a, n * sizeof *a);
+        qsort(ref, n, sizeof *ref, srt_total);
+        /* by key alone: stable, so the same order as the total one */
+        struct srt *out = vs_msort(a, tmp, n, sizeof *a, srt_key);
+        assert(!memcmp(out, ref, n * sizeof *a));
+        if (n == 1000) break;
+    }
+    printf("PASS merge sort\n");
+}
+
+static void test_screen(void)
+{
+    static uint16_t fb[VS_W * VS_H + 64];
+    char n[16];
+    size_t black = 0, blue = 0;
+    for (size_t i = 0; i < sizeof fb / sizeof fb[0]; i++) fb[i] = 0x1234;
+    vs_draw_progress(fb, "Adding songs", 1234, 5678);
+    for (size_t i = VS_W * VS_H; i < sizeof fb / sizeof fb[0]; i++) assert(fb[i] == 0x1234);   /* in bounds */
+    for (size_t i = 0; i < VS_W * VS_H; i++) { black += fb[i] == VS_BLACK; blue += fb[i] == VS_BLUE; }
+    assert(black > 1000);                           /* the title and the line of text */
+    assert(blue == (size_t)(1234u * 236u / 5678u) * 12u);   /* the bar: done/total of 236 x 12 */
+    vs_num(n, 1234567);
+    assert(!strcmp(n, "1,234,567"));
+    vs_num(n, 0);
+    assert(!strcmp(n, "0"));
+    assert(vs_text_width("Updating Library", 3) <= VS_W);
+    assert(vs_text_width("Checking for new music", 2) <= VS_W);
+    if (getenv("VSYNC_SCREEN_PPM")) {                /* a look at it: VSYNC_SCREEN_PPM=out.ppm */
+        FILE *f = fopen(getenv("VSYNC_SCREEN_PPM"), "wb");
+        fprintf(f, "P6 %d %d 255\n", VS_W, VS_H);
+        for (size_t i = 0; i < VS_W * VS_H; i++) {
+            uint16_t p = fb[i];
+            fputc((p >> 11) << 3, f); fputc(((p >> 5) & 63) << 2, f); fputc((p & 31) << 3, f);
+        }
+        fclose(f);
+    }
+    printf("PASS progress screen\n");
+}
+
 int main(void)
 {
     test_locations();
     test_paths_and_policy();
+    test_sort();
+    test_screen();
     test_seed();
     return 0;
 }
