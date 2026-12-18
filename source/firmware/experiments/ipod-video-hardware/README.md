@@ -141,12 +141,15 @@ replacing anything) or prints a number. It:
 `make-plan.mjs` stops unless:
 
 - the dump matches its record, its MBR is a Windows-formatted iPod's and its layout is understood;
-- the installed OSOS is Apple's package 13 (`f7b7670b…`);
+- the installed OSOS is Apple's package 13 (`f7b7670b…`), or, for an upgrade
+  (`--installed-build OLD_BUILD --stock-osos package-13.osos.bin`), byte for byte the old build's
+  OSOS, with both builds checked as builds of that stock OSOS (`f7b7670b…`);
 - the build's report names this OSOS as its input and the new OSOS changes Apple's code only at the
   words the report lists (and, with `--expect-osos-sha256`, is byte-identical to the rehearsed one);
 - the sectors are 512 bytes, or 2048 with `--allow-2048-sectors`;
 - there is room (see above); a plan that touches LBA 0 also needs `--allow-partition-table`, writes
-  LBA 0 last, and saves `lba0-original.bin`;
+  LBA 0 last, and saves `lba0-original.bin`. An upgrade is planned in place only: the new OSOS must
+  end before the next image, so nothing moves and the partition table is untouched;
 - every changed sector is LBA 0 or inside partition 0, and the plan is at most 32 MiB.
 
 Each stage is read back before the plan is saved: OSOS has the new hash, every other image's bytes
@@ -195,7 +198,10 @@ Synthetic drives in both sector sizes cover:
   to plan, apply or restore an APM write, even with both override flags.
 - **Plans:** the three strategies, the LBA 0 flag and write order, unknown firmware, builds that
   differ from their report, no room (hibernation area, music volume, 2048-byte shift), a changed
-  dump, a Mac dump and the size limit.
+  dump, a Mac dump and the size limit; an upgrade from an installed build in place, with `rsrc`,
+  `aupd` and the hibernation area unmoved and the directory last, and refused upgrades: no
+  installed build given, an iPod running another build, a build that differs from its report, a
+  stock OSOS that is not Apple's baseline, a new OSOS that would not fit in place.
 - **Writes:** check-only, apply, already applied, restore to the original bytes, a different or
   changed disk, mismatched or tampered plans, missing flags, free space that reads as `0xFF`, the
   hibernation area changing between steps, the iPod rewriting its own directory fields, and restore
@@ -235,6 +241,13 @@ write and restore byte-identical), then installed with the same plan. About: `1.
 of `make-samples.mjs` copied into `Music` was listed after ejecting, and an MP3 played. Details,
 including the Disk Mode USB resets the double reads and read-backs absorbed, are in
 [`MACOS.md`](MACOS.md).
+
+Upgrades (`--installed-build`, `--stock-osos`), rehearsed from a full-size sparse copy of the owner's
+head after that install and on a 4 GiB emulator drive made from it: `82bcfc6a…` to the album art
+build `d3d91eb4…` is one in-place stage of 302 sectors, and to `11cbde3f…` (album art, sync report,
+playlists) 326 sectors; each wrote and read back as planned, `--restore` brought the installed head
+back byte for byte, and the upgraded drives boot in the emulator with About `1.3 GaryOS` and the new
+features working ([`MACOS.md`](MACOS.md) section 8, the sync README).
 
 Emulator caveat (from the F2 report): the emulator's player sometimes stalls at 0:00 depending on
 where files sit on the drive and in memory, whatever the firmware. Here a moved FSInfo hint, a

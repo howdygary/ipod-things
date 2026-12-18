@@ -145,7 +145,8 @@ LLVM-MinGW 20261020's macOS universal release gives the same bytes ([`MACOS.md`]
   `82BCFC6A378215F57EE282AE8D79725F8A9E9A1C91254507F19833673CA4E7D4` (7,663,616 bytes). A
   different build hash means a different compiler or source; stop. `82bcfc6a…` is GaryOS without
   album art, from commit `fa47102` (`howdygary-ipod-video-hardware-toolkit`). This branch builds
-  GaryOS with album art (`d3d91eb4…`) from a pinned copy of foldersync; see the sync README.
+  GaryOS with album art, a sync report and `.m3u` playlists (`11cbde3f…`) from a pinned copy of
+  foldersync; see the sync README, and **Upgrade** below for putting it over `82bcfc6a…`.
 - `make-plan.mjs --expect-osos-sha256 82bcfc6a…e7d4` (full value in checklist section 8) repeats
   that check, re-verifies that the build changes Apple's code only at its six reported words,
   picks where things go, and reads every stage back. 2048-byte sectors need
@@ -189,6 +190,14 @@ entries after a flash (iPod5.5Firm saw the hibernation entry cleared and `aupd`'
 set); the restore keeps those and says so. Every other byte must match the dump afterwards.
 Expected: About shows `1.3`.
 
+**Upgrade** (a newer build over an installed one; [`MACOS.md`](MACOS.md) section 8): the same rules,
+with a fresh dump (the iPod writes to its head after an install) and `make-plan.mjs` given the
+installed build and Apple's OSOS it was made from (`--installed-build`, `--stock-osos`). It accepts
+only that build on the iPod and plans in place only: no image moves and the partition table stays,
+326 sectors from `82bcfc6a…` to `11cbde3f…`. Its `--restore` goes back to the installed build;
+undo that first before the install's own Undo. Rehearsed on copies of the owner's head and in the
+emulator; not yet done on the iPod.
+
 **Recovery** (checklist "If the iPod doesn't start"): reset, then Disk Mode (Select + Play/Pause at
 the Apple logo), connect, Undo. Disk Mode runs from the NOR flash, which nothing here writes; on the
 owner's iPod it served the backups, the conversion and the install, though its USB link resets under
@@ -215,3 +224,6 @@ iPod (Finder's brings back the Mac format) and may fail with a flash adapter.
   iPod booted the result.
 - **AAC and Apple Lossless playback** and large libraries are untested on hardware (see the sync
   README). The reload after a USB session worked: songs copied in appeared after ejecting.
+- **The upgrade build's new parts** (album art, the sync report and its notice, playlists) are
+  tested on the host and in the emulator only. `copy-music.mjs`'s Apple Lossless files sync and
+  list in the emulator, which cannot decode AAC or Apple Lossless, so their playback is untested.

@@ -102,9 +102,10 @@ echo "f7b7670bafd1d6ac45effa00b4d314550c030218a953468cfc6057d6d80e6ea7  package-
 
 Build from the tested sources, commit `fa47102` (branch `howdygary-ipod-video-hardware-toolkit`):
 that is the build installed on the owner's iPod, GaryOS without album art. This branch's own
-`build.mjs` builds GaryOS with album art (`d3d91eb4…`) from a pinned copy of foldersync (see the
-sync README); an older checkout whose foldersync came from RevisionOS v1.80.0 gave `178bc0da…`
-instead, which was never tested. Don't install that.
+`build.mjs` builds GaryOS with album art, the sync report and playlists (`11cbde3f…`) from a pinned
+copy of foldersync (see the sync README, and section 8 to put it over the installed build); an
+older checkout whose foldersync came from RevisionOS v1.80.0 gave `178bc0da…` instead, which was
+never tested. Don't install that.
 
 ```sh
 repo=/path/to/your/clone
@@ -222,9 +223,15 @@ now matches the plan's result.`
 ## 6. Using it
 
 - Connect normally and copy album folders into `Music`; the `._` files Finder adds are skipped.
-  MP3, AAC and Apple Lossless; not FLAC; up to about 20,000 tracks.
+  MP3, AAC and Apple Lossless up to 16-bit and 48 kHz, up to about 20,000 tracks. FLAC and hi-res
+  files need converting first: `copy-music.mjs` (in the sync folder) copies a library and converts
+  them, for example `node copy-music.mjs /Volumes/NAS/Music /Volumes/IPOD/Music`.
 - Eject in Finder before unplugging: the sync runs then, showing "Updating Library" if it takes a
   while.
+- With the build of section 8 (`11cbde3f…`): album art shows in Now Playing; `.m3u` files in a
+  `Playlists` folder at the top of the drive become playlists; after a sync that left songs out
+  (FLAC, unreadable files) the screen says so for 4 s, and `GaryOS Sync Report.txt` at the top of
+  the drive says what the last sync did.
 - Never use Finder's Restore, Update or Sync on it: a restore erases the iPod and brings back the
   Mac format and Apple's firmware.
 
@@ -239,6 +246,42 @@ sudo "$node" "$hw/write-sectors.mjs" --device /dev/rdiskN --sector-size 512 --di
 ```
 
 Back to Mac format: Finder's Restore, which erases the iPod.
+
+## 8. Upgrading an installed build
+
+A newer GaryOS goes over the installed one in place. Given the installed build and Apple's OSOS it
+was made from (`--installed-build`, `--stock-osos`), `make-plan.mjs` checks that the drive's OSOS is
+that build, rebuilds what the stock firmware looked like, and plans only the sectors that change,
+inside the room the OSOS already has: it refuses a plan that would move an image or touch the
+partition table. Its `--restore` goes back to the installed build.
+
+Build the new one from this branch, `howdygary-ipod-update` (its foldersync is pinned, so a newer
+checkout gives the same bytes only if the sync folder is unchanged):
+
+```sh
+new=11cbde3f4a22a205a911120175b08fe7238a4de609ada5827926c7407d172476
+node "$repo/source/firmware/experiments/ipod-video-sync/build.mjs" --input "$fw/package-13.osos.bin" --output-dir "$fw/build-new"
+shasum -a 256 "$fw/build-new/osos-vsync.bin"   # 11cbde3f…2476, 7,727,104 bytes
+```
+
+Then Disk Mode, agent paused, volume unmounted: a fresh backup of the head (the iPod has written
+to it since the install), the plan, the check, and, with the owner's approval of the plan, the write:
+
+```sh
+sudo "$node" "$hw/dump-head.mjs" --device /dev/rdiskN --sector-size 512 --disk-bytes "$bytes" --out "$b/ipod-head-upgrade.img"
+node "$hw/make-plan.mjs" --dump "$b/ipod-head-upgrade.img" --build "$fw/build-new" --expect-osos-sha256 $new \
+  --installed-build "$fw/build" --stock-osos "$fw/package-13.osos.bin" --out "$b/garyos-upgrade-plan"
+sudo "$node" "$hw/write-sectors.mjs" --device /dev/rdiskN --sector-size 512 --disk-bytes "$bytes" --dump "$b/ipod-head-upgrade.img" --plan "$b/garyos-upgrade-plan"
+sudo "$node" "$hw/write-sectors.mjs" --device /dev/rdiskN --sector-size 512 --disk-bytes "$bytes" --dump "$b/ipod-head-upgrade.img" --plan "$b/garyos-upgrade-plan" --write
+diskutil eject /dev/diskN
+```
+
+Rehearsed, not yet done on the iPod: from a full-size copy of the owner's head after the install
+(`garyos-plan/after.img`), `82bcfc6a…` to `11cbde3f…` is one in-place stage of 326 sectors, and
+`--restore` puts `82bcfc6a…` back byte for byte. The same plan on a 4 GiB emulator drive made from
+that head boots with About `1.3 GaryOS`, album art, the sync report and notice, and playlists (see
+the sync README). Undo the upgrade with its plan and `--restore`; to go back to Apple's 1.3 after
+that, section 7.
 
 ## Private files
 

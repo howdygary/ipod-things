@@ -10,7 +10,11 @@ Apple loads the music database.
 album art) has been on the owner's 5G since 2026-12-18, installed with the
 [hardware toolkit](../ipod-video-hardware/MACOS.md): About shows `1.3 GaryOS`, the first start
 seeded the database, three generic tracks copied into `Music` were listed after ejecting, and an MP3
-played. This folder now builds GaryOS with album art (`d3d91eb4…`), tested in the emulator only.
+played. This folder now builds GaryOS with album art, a [sync report](#sync-report) and
+[`.m3u` playlists](#playlists) (`11cbde3f…`), tested in the emulator only; it installs over the
+running build in place ([upgrading](../ipod-video-hardware/MACOS.md#8-upgrading-an-installed-build)).
+[`copy-music.mjs`](#copying-a-library-copy-musicmjs) copies a library into `Music` as files the
+iPod plays, FLAC converted to Apple Lossless.
 Install a build on any device only with the backup, plan approval and recovery steps in
 [`../ipod-video-hardware/HANDOFF.md`](../ipod-video-hardware/HANDOFF.md). Apple's firmware bytes are
 never in this repository; the recipe patches a firmware image you supply, into a folder outside the
@@ -38,8 +42,14 @@ When the music library loads (see [When it runs](#when-it-runs)):
   moved or deleted.
 - On a drive iTunes never synced (no `iTunesDB`, `.new` or `.old`) and with a `Music` folder,
   writes an empty database first (`vsync_seed.h`), under a temporary name renamed into place.
-- Leaves out FLAC (Apple's 1.3 cannot play it), and the Classic-only `TV Shows` and `Playlists`
-  folders. Keeps libsync's state in `iPod_Control\iTunes\MusicFolderSync.state`.
+- Leaves out FLAC (Apple's 1.3 cannot play it; convert it with
+  [`copy-music.mjs`](#copying-a-library-copy-musicmjs)) and the Classic-only `TV Shows` folder. Keeps
+  libsync's state in `iPod_Control\iTunes\MusicFolderSync.state`.
+- Makes a playlist of each `.m3u` or `.m3u8` file in a `Playlists` folder at the top of the drive
+  (see [Playlists](#playlists)).
+- Writes `GaryOS Sync Report.txt` at the top of the drive after a sync that found changes or a
+  problem, and says so on screen for 4 s when songs were left out (FLAC, formats the iPod cannot
+  play, files it could not read) or the library could not be updated (see [Sync report](#sync-report)).
 - Shows "Updating Library" with progress while a sync takes longer than 1.5 s.
 - Updates libraries of about 20,000 tracks in the 32 MB iPod's memory (the database stays on the
   drive; see [Memory and stack](#memory-and-stack)).
@@ -53,17 +63,20 @@ When the music library loads (see [When it runs](#when-it-runs)):
 - **At start, only when something may have changed.** The FAT volume's next-free-cluster hints
   (read from FSInfo at mount, kept by every allocation) and the database's size and time are
   compared with what the last run saw, kept in `iPod_Control\iTunes\MusicFolderSync.check`
-  (48 bytes, rewritten in place so that keeping it moves nothing). Any file a computer, a card
-  reader or the iPod writes moves a hint. If nothing moved and the album art is up to date, the
-  start costs a few milliseconds.
+  (48 bytes, rewritten in place so that keeping it moves nothing). A file the iPod writes moves a
+  hint, and so do most a computer writes; macOS's FAT driver, though, does not keep FSInfo's
+  next-free hint (in the emulator lab, files copied in from a Mac, 2 MB among them, left it as it
+  was), so a drive changed in a card reader from a Mac may wait for the eighth start below. Over
+  USB this does not matter: the sync after disk mode always runs. If nothing moved and the album
+  art is up to date, the start costs a few milliseconds.
   Apple's 1.3 does not keep the free-cluster count (it reads 0 and writes 0 to FSInfo), so the
   hints are the signal.
 - **Every eighth start lists `Music` anyway**, for changes that allocate nothing: a rename or a
   delete made in a card reader. Until then (or the next disk-mode session, or the next file
   written anywhere), such a change is not seen.
 - **When it runs, the listing comes first.** Every folder and entry under `Music` (name, size,
-  time) goes into a 64-bit fingerprint; if it and the database are those of the last run,
-  nothing more is read.
+  time; the FLAC files the sync leaves out too) and in `Playlists` goes into a 64-bit fingerprint;
+  if it and the database are those of the last run, nothing more is read.
 
 ## Progress screen
 
@@ -92,6 +105,82 @@ Folder and file names are read as the drive keeps them (UTF-8 from Apple's FAT l
 Apple's player whole; titles, artists and albums come from the tags. In the emulator, songs in
 folders and files named in accented Latin, Cyrillic and Japanese sync, show in the menus and Now
 Playing as Apple's fonts draw them, and play when selected.
+
+## Sync report
+
+After a sync that reached `Music` and found changes or a problem, the iPod writes
+`GaryOS Sync Report.txt` at the top of its drive, where a computer shows it beside `Music`. In
+plain text (CRLF lines), it gives:
+
+- whether the library was updated, and, when it could not be, why in words: a `Music` folder that
+  looks empty (libsync keeps the songs rather than drop them all), too many files, a path too long,
+  not enough memory, a database problem, else libsync's own message;
+- the songs in `Music` and in the library, what was added, updated, removed and moved, the album
+  art (covers made, covers that could not be read, albums without one) and the playlists;
+- what was not added and why: FLAC files, with how to convert them; other audio the iPod cannot
+  play (Ogg, Opus, WMA, APE and the like, by extension); files it could not read, the first five by
+  path.
+
+It is written before the check file is saved, so writing it never makes the next start sync, and
+the same text is not written again. A start that changes nothing leaves the last report as it was;
+after a failed sync the sync tries again at the next disk-mode session.
+
+When songs were left out or the library could not be updated, the iPod also shows a notice for
+4 s, drawn as the progress screen is, then the screen it found: "Music Sync", up to three lines such
+as "12 FLAC files not added", "2 files could not be read" or "Library not updated" with a short
+reason, and "See GaryOS Sync Report". A sync that left nothing out shows none. The FLAC files the
+sync leaves out are in the listing's fingerprint, so copying only FLAC files still makes a sync and
+a notice. `vsync_report.h` builds the text and the notice's lines; both are tested on the host
+(`vsync_util.test.c`, `VSYNC_REPORT_TXT=out.txt` and `VSYNC_NOTICE_PPM=out.ppm` write a look at
+them).
+
+## Playlists
+
+Each `.m3u` or `.m3u8` file in a `Playlists` folder at the top of the drive becomes a playlist in
+Music > Playlists, named after the file (or its `#PLAYLIST:` line), with its songs in the file's
+order. This is libsync's playlist support, as on the Classic:
+
+- A line is a path under `Music` (`Artist/Album/01 Song.mp3`) or from the top of the drive
+  (`/Music/Artist/...`, also with `\` and a `/<HDD0>` prefix); other `#` lines, blank lines, a byte
+  order mark and CRLF are fine. A line whose file is not in the library is left out.
+- At most 64 playlists, 4,096 songs a playlist and 256 KB a file (libsync's limits).
+- The sync's playlists carry ids of its own: one whose file changed is written again, one whose file
+  is gone is dropped, and iTunes's playlists and On-The-Go are kept.
+- The `Playlists` folder is in the listing's fingerprint, so a changed playlist alone makes a sync.
+
+The streaming update writes them as `ls_sync()` does, with one difference: libsync keeps every
+track's location key to match the lines against, where `vstream.c` keeps a 64-bit hash of it
+(8 bytes a track) read from the database and the spill file. `stream.test.mjs` checks the result
+against `ls_sync()`'s byte for byte: three playlists (relative, absolute, backslash and `/<HDD0>`
+lines, a missing file, a repeat, an iTunes track, a `#PLAYLIST:` name, an empty one) in 3 MB of
+scratch, then unchanged, touched, renamed and removed.
+
+## Copying a library: `copy-music.mjs`
+
+Copies a library (a NAS share, a drive) into `Music` as files the iPod Video plays, from macOS,
+Windows or Linux, with Node.js only:
+
+```sh
+node copy-music.mjs /Volumes/NAS/Music /Volumes/IPOD/Music --dry-run
+node copy-music.mjs /Volumes/NAS/Music /Volumes/IPOD/Music
+node copy-music.mjs \\nas\music E:\Music [--force] [--encoder auto|afconvert|ffmpeg]
+```
+
+- MP3, AAC, WAV, AIFF and Apple Lossless up to 16-bit, 48 kHz and stereo are copied byte for byte,
+  with the source's date and without extended attributes (no `._` files).
+- FLAC becomes Apple Lossless `.m4a` with its tags and front cover. FLAC and Apple Lossless above
+  16-bit or 48 kHz become 16-bit at 44.1 kHz (from 88.2 and 176.4 kHz) or 48 kHz (from 96 and
+  192 kHz), dithered; more than two channels are mixed to stereo. It encodes with `afconvert` on
+  macOS and `ffmpeg` elsewhere (the `ffmpeg` path is checked as command lines only).
+- Covers named `cover`, `folder`, `front`, `albumart` or `album` are copied; on macOS, `sips` turns
+  PNG and progressive JPEG covers (which `vart.c` cannot decode) into baseline JPEG. Ogg, Opus, WMA
+  and protected files are left out, with the reason in the summary.
+- Names are made FAT32-safe and fit the 255-byte paths the firmware opens. Every file is written
+  under a temporary name and renamed into place. Reruns copy only new or changed files (`--force`
+  redoes all); `--dry-run` writes nothing. It refuses a destination not named `Music`, or inside
+  `iPod_Control`, and never deletes anything on the iPod but its own leftover temporary files.
+- Tests: `node --test copy-music.test.mjs` (synthetic FLAC, MP4, JPEG and PNG; on macOS also the
+  real `afconvert` and `sips`).
 
 ## How
 
@@ -143,8 +232,8 @@ the drive: a first pass keeps per track only what the decisions need, new and ch
 built by libsync's own `make_track()` and written to `iPod_Control\iTunes\iTunesDB.spill`, and a
 second pass writes the new database from the old one and the spill file. `host/host_stream.c`
 and `stream.test.mjs` check that it writes the same bytes as `ls_sync()`. It refuses what the Video
-sync never has (full mode, signed databases, `.m3u` playlists, TV episodes), leaving the database
-as it is.
+sync never has (full mode, signed databases, TV episodes), leaving the database as it is; `.m3u`
+playlists it writes (see [Playlists](#playlists)).
 
 **Firmware calls** (`fw13.h`): the C file layer (open, read, write, seek, close, delete, create)
 and heap from iPod5.5Firm's research; the volume (lock, get, rename slot `+0x64`, mkdir `+0x58`),
@@ -320,9 +409,11 @@ foldersync's `libsync` and JPEG decoder are compiled in from a pinned copy in
 elsewhere in the repository cannot change this build, and `build.mjs` refuses to build if the copy
 differs from its `SHA256SUMS`. Each build's `report.json` lists the SHA-256 of every firmware
 source. Built with LLVM-MinGW 20261020 (LLVM 23.1.4; its macOS universal release gives the same
-bytes), this folder gives GaryOS with album art, `d3d91eb4…` (7,714,816 bytes). The installed build
-without album art, `82bcfc6a…` (7,663,616 bytes), is commit `fa47102` (branch
-`howdygary-ipod-video-hardware-toolkit`), whose foldersync is the pinned copy.
+bytes), this folder gives GaryOS with album art, the sync report and playlists, `11cbde3f…`
+(7,727,104 bytes). Earlier builds: album art alone, `d3d91eb4…` (7,714,816 bytes, commit `c9c1a7c`
+of `howdygary-ipod-update`), and the installed build without album art, `82bcfc6a…` (7,663,616
+bytes), commit `fa47102` (branch `howdygary-ipod-video-hardware-toolkit`), whose foldersync is the
+pinned copy.
 
 On macOS, the host builds below use Apple's `clang` (Xcode Command Line Tools), which needs
 `-Wno-unknown-warning-option` for `-Wno-unused-but-set-global`; keep LLVM-MinGW first in `PATH` only
@@ -330,7 +421,7 @@ for `build.mjs`.
 
 ```powershell
 $exp = '.\source\firmware\experiments\ipod-video-sync'
-node --test "$exp\build.test.mjs" "$exp\stream.test.mjs" "$exp\art.test.mjs"
+node --test "$exp\build.test.mjs" "$exp\stream.test.mjs" "$exp\art.test.mjs" "$exp\copy-music.test.mjs"
 clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-but-set-global `
   "$exp\vsync_util.test.c" "$exp\foldersync\libsync.c" -o C:\Private\vsync-util-test.exe
 C:\Private\vsync-util-test.exe
@@ -360,7 +451,7 @@ tags in odd ones). The covers are abstract pictures drawn by `sample-covers.mjs`
 baseline JPEG without dependencies. For the emulator, install the OSOS on a copy of a virtual drive
 with `../ipod-video-marker/virtual-disk.mjs`, copy the samples with `ipod-boot put-files`, boot with
 `trace --osos-from-disk --disk-writable --boot-osos ...` and dump `vs_diag` (its address is in the
-build's `report.json`) with `--dump=ADDR:0x268`. `ipod-boot put-files` does not move FSInfo's
+build's `report.json`) with `--dump=ADDR:0x280`. `ipod-boot put-files` does not move FSInfo's
 next-free hint as a computer does; move it by one to make a start notice copied files.
 
 ## Emulator results
@@ -439,6 +530,26 @@ At 5,000 songs in 500 albums (`--large 5000 --varied --art`: 300 × 300 covers, 
 At 20,000 songs (not measured, extrapolated): a first sync would read 2,000 covers for about
 9 minutes at this rate; the ArtworkDB would be about 10 MB, and Apple's load about 0.9 s.
 
+**Sync report, notice and playlists** (build `11cbde3f…`, installed in place over `82bcfc6a…` on a
+4 GiB drive made from the owner's head, after the `art` batch's first sync):
+
+| Boot | Drive | Result |
+|---|---|---|
+| 1 | the `art` batch, first sync | report written: library updated, 10 added, 6 of 7 albums with a cover, nothing left out; no notice |
+| 2 | two FLAC files, an Ogg file, an MP3 of zeros and an empty `.m4a` added | full run; report: 2 FLAC, 1 other format, the 2 unreadable files by path; the notice for 4 s (from 0.37 s), then the boot went on |
+| 3 | nothing changed | start skipped (volume unchanged); report as it was |
+| 4 | one more FLAC file alone (the start made to list `Music`) | full run, report rewritten in place (3 FLAC), notice. The album art build (`d3d91eb4…`) found that listing unchanged and did nothing |
+| 1 | `Playlists/Road Trip.m3u` (three songs, one missing line) and `evening.m3u8` (`#PLAYLIST:Evening Mix`) written from macOS | Music > Playlists: Road Trip, Evening Mix, On-The-Go; each lists its songs in the file's order; a song plays from Road Trip ("1 of 3", the time advancing) |
+| 2 | nothing changed | listing unchanged; playlists as before |
+
+`copy-music.mjs`'s output, from FLAC test tones made with `afconvert` (16-bit/44.1 kHz and
+24-bit/96 kHz, generic tags): Apple Lossless 16-bit at 44.1 and 48 kHz that `afconvert` decodes back
+to the source's samples bit for bit, laid out as `afconvert`'s own (`ftyp`, `moov`, `mdat`; the same
+sample tables). The sync added both with their tags, and Apple's menus list them. Neither plays in
+this emulator, no more than an Apple Lossless file straight from `afconvert` (both sit at 0:00;
+with another Apple Lossless song next, the player skips on instead), so playback needs a hardware
+test, as for AAC.
+
 ## Sector size: 512 bytes on a 5G, 2048 on a 5.5G
 
 Firmware 1.3 takes its logical sector size from the hardware, not from the drive. `0x2657c8`
@@ -487,7 +598,7 @@ not measured) for a 5.5G, and both mean 512-byte sectors.
   heap, or sort strings read from the drive instead of kept in RAM, would raise the limit.
 - At 20,000 tracks the new database is not reread record by record (it does not fit); a checksum
   taken while writing and checked by `verify_stream()` would cover that at any size.
-- Playlists from `.m3u`, FLAC, and TV episodes.
+- FLAC on the iPod itself (`copy-music.mjs` converts it instead), and TV episodes.
 - Album art:
   - progressive JPEG and PNG covers are passed over (the next possible cover is used, else none),
     and art is per album folder, not per song;
@@ -503,5 +614,5 @@ not measured) for a 5.5G, and both mean 512-byte sectors.
 - A 5.5G: the same OS code, but this recipe accepts only package 13 (the 5.5G runs package 25),
   and the 2048-byte drive is checked in the emulator only.
 - The date added comes from the drive's file times (no clock call yet).
-- Results are only in `vs_diag`, in RAM; a failed sync leaves the library as it was and says so
-  nowhere on screen.
+- The sync report is in English, and the notice's font has only the letters its lines use.
+- Hardware: the sync report, the notice and playlists (emulator only so far).

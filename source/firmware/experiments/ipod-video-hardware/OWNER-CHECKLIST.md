@@ -14,7 +14,9 @@ copy of the backup, and about 15 minutes per part.
 
 **Status:** GaryOS has been on the owner's iPod since 2026-12-18, installed from a Mac:
 [`MACOS.md`](MACOS.md) has those steps, the results, how to add music and how to undo it. This
-checklist is the Windows way to do the same.
+checklist is the Windows way to do the same. A newer build (album art, a sync report, playlists)
+goes over an installed one in place: [`MACOS.md`](MACOS.md) section 8 (on Windows, the same tools
+with `--disk N` in place of `--device`).
 
 ## Part 1
 
