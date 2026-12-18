@@ -13,7 +13,7 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
-    CHUNK_BYTES, check, checkWindowsDisk, diskSource, examineHead, fileSource, hex, looksLikeIpod, mib,
+    CHUNK_BYTES, check, checkWindowsDisk, diskSource, displayPath, examineHead, fileSource, hex, looksLikeIpod, mib,
     newOutputPath, queryWindowsDisks, queryWindowsDriveLetters, sha256,
 } from './disk-head.mjs';
 
@@ -150,7 +150,7 @@ function main() {
         const { output, recordPath, record } = dumpHead(source, values.out, { sourceInfo, forbiddenDriveLetters });
         console.log(`Read the first ${mib(record.head.bytes)} MiB twice; both reads match.`);
         console.log(`Disk: ${sourceInfo.name ?? sourceInfo.kind}, ${record.sectorSize}-byte sectors, ${(record.diskBytes / 1e9).toFixed(1)} GB`);
-        console.log(`Dump:   ${output}\nRecord: ${recordPath}\nSHA-256 ${record.head.sha256}`);
+        console.log(`Dump:   ${displayPath(output)}\nRecord: ${displayPath(recordPath)}\nSHA-256 ${record.head.sha256}`);
         console.log(`Next: copy both files to a second drive, then run inspect-head.mjs on the dump.`);
     } finally {
         source.close();

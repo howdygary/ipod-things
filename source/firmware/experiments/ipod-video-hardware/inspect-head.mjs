@@ -6,13 +6,13 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { inspectLayout, memoryDisk } from '../ipod-video-marker/virtual-disk.mjs';
-import { SECTOR_SIZES, check, mib, parseMbr, sha256 } from './disk-head.mjs';
+import { SECTOR_SIZES, check, displayPath, mib, parseMbr, sha256 } from './disk-head.mjs';
 import { describeLayout, isZero, readFirmwareLayout } from './firmware-layout.mjs';
 
 /** A dump and the record dump-head.mjs wrote beside it, checked against each other. */
 export function readDump(file) {
     const dumpPath = path.resolve(file);
-    check(fs.existsSync(`${dumpPath}.json`), `${dumpPath}.json is missing; inspect dumps made by dump-head.mjs`);
+    check(fs.existsSync(`${dumpPath}.json`), `${displayPath(`${dumpPath}.json`)} is missing; inspect dumps made by dump-head.mjs`);
     const record = JSON.parse(fs.readFileSync(`${dumpPath}.json`, 'utf8'));
     const dump = fs.readFileSync(dumpPath);
     return { dump, record };

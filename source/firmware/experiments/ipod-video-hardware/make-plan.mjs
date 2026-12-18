@@ -9,7 +9,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { check, hex, mib, newOutputPath, sha256 } from './disk-head.mjs';
+import { Refusal, check, displayPath, hex, mib, newOutputPath, sha256 } from './disk-head.mjs';
 import { PACKAGE_13, describeLayout } from './firmware-layout.mjs';
 import { claimedRegions, firmwareOf, installOsos } from './osos-install.mjs';
 import { dumpGeometry, readDump } from './inspect-head.mjs';
@@ -109,8 +109,6 @@ export function makePlan(dump, record, patched, {
     check(steps.length > 0, 'Nothing would change: the iPod already has this firmware');
     check(steps.length * sectorSize <= maxBytes, `The plan writes ${mib(steps.length * sectorSize)} MiB; the limit is ${mib(maxBytes)} MiB`);
     const partitionTable = steps.some(step => step.lba === 0);
-    check(!partitionTable || allowPartitionTable,
-        'This plan rewrites the partition table (LBA 0) to grow partition 0. Review it, then add --allow-partition-table.');
     const after = firmwareOf(final, sectorSize);
     check(steps.every(step => step.lba === 0 || (step.lba * sectorSize >= after.start && (step.lba + 1) * sectorSize <= after.end)),
         'A planned write falls outside partition 0');
@@ -137,7 +135,23 @@ export function makePlan(dump, record, patched, {
         after: { sha256: sha256(final), firmwareSectors: after.mbr.firmware.sectors },
         steps,
     };
+    if (partitionTable && !allowPartitionTable) {
+        const refusal = new Refusal('This plan rewrites the partition table (LBA 0) to grow partition 0. Nothing was saved; ' +
+            'review the plan above, then run again with --allow-partition-table.');
+        refusal.plan = plan;
+        throw refusal;
+    }
     return { plan, oldBytes: Buffer.concat(oldSectors), newBytes: Buffer.concat(newSectors), final, after };
+}
+
+/** What make-plan.mjs prints: everything needed to review the plan, nothing private. */
+export function summarize(plan) {
+    return {
+        strategy: plan.strategy, partitionTable: plan.partitionTable, sectors: plan.totals.sectors, mib: mib(plan.totals.bytes),
+        stages: plan.stages, lbas: plan.lbas, osos: plan.osos, directory: plan.directory,
+        ...(plan.rsrcTo ? { rsrcFrom: plan.rsrcFrom, rsrcTo: plan.rsrcTo } : {}),
+        ...(plan.grownSectors ? { grownSectors: plan.grownSectors } : {}),
+    };
 }
 
 /** Saves a plan into a new folder outside the repository. */
@@ -177,17 +191,18 @@ function main() {
         check(sha256(patched) === values['expect-osos-sha256'].toLowerCase(),
             'This build is not byte-identical to the rehearsed one; check the compiler version');
     }
-    const result = makePlan(dump, record, patched, {
-        report, allowPartitionTable: values['allow-partition-table'], allow2048: values['allow-2048-sectors'],
-    });
+    let result;
+    try {
+        result = makePlan(dump, record, patched, {
+            report, allowPartitionTable: values['allow-partition-table'], allow2048: values['allow-2048-sectors'],
+        });
+    } catch (error) {
+        if (error.plan) console.log(JSON.stringify({ status: 'Plan only; not saved', ...summarize(error.plan) }, null, 2));
+        throw error;
+    }
     const out = savePlan(values.out, result, dump, record);
-    const { plan } = result;
-    console.log(JSON.stringify({
-        status: 'Plan only; nothing was written to the iPod', strategy: plan.strategy, partitionTable: plan.partitionTable,
-        sectors: plan.totals.sectors, mib: mib(plan.totals.bytes), stages: plan.stages, lbas: plan.lbas,
-        osos: plan.osos, directory: plan.directory,
-    }, null, 2));
-    console.log(`Plan folder: ${out}`);
+    console.log(JSON.stringify({ status: 'Plan only; nothing was written to the iPod', ...summarize(result.plan) }, null, 2));
+    console.log(`Plan folder: ${displayPath(out)}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

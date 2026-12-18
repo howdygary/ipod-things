@@ -34,6 +34,13 @@ export function isZero(bytes) {
     return bytes.equals(zeroes.get(bytes.length));
 }
 
+// Erased flash often reads as 0xFF rather than 0x00.
+const ones = new Map();
+export function isBlank(bytes) {
+    if (!ones.has(bytes.length)) ones.set(bytes.length, Buffer.alloc(bytes.length, 0xff));
+    return isZero(bytes) || bytes.equals(ones.get(bytes.length));
+}
+
 function parseSlot(raw, slot) {
     if (isZero(raw)) return { slot, kind: 'empty' };
     if (isZero(raw.subarray(0, 36)) && raw.readUInt32LE(36) === 0xffffffff) return { slot, kind: 'cleared' };
@@ -123,7 +130,7 @@ export function readFirmwareLayout(partition, { sectorSize }) {
     } else {
         const cleared = slots.some(slot => slot.kind === 'cleared');
         const page = partition.subarray(lastEnd, Math.min(partition.length, lastEnd + BOOT_PAGE));
-        if (cleared || !isZero(page)) {
+        if (cleared || !isBlank(page)) {
             // As iPod5.5Firm: reserve for 64 MB of RAM if it fits, otherwise 32 MB, otherwise all of it.
             const ramBytes = lastEnd + BOOT_PAGE + 64 * MiB + DUMP_HEADER <= partition.length ? 64 * MiB : 32 * MiB;
             result.hibernation = {
@@ -144,7 +151,7 @@ export function readFirmwareLayout(partition, { sectorSize }) {
     return result;
 }
 
-/** All-zero, whole-sector runs that no image, directory or hibernation area claims. */
+/** Whole-sector runs, all 0x00 or all 0xFF, that no image, directory or hibernation area claims. */
 export function freeRuns(partition, sectorSize, occupied) {
     const runs = [];
     let start = -1;
@@ -156,7 +163,7 @@ export function freeRuns(partition, sectorSize, occupied) {
         if (free) {
             while (claim < occupied.length && occupied[claim][1] <= at) ++claim;
             free = !occupied.slice(claim).some(([from, to]) => from < at + sectorSize && to > at) &&
-                isZero(partition.subarray(at, at + sectorSize));
+                isBlank(partition.subarray(at, at + sectorSize));
         }
         if (free && start < 0) start = at;
         if (!free && start >= 0) {

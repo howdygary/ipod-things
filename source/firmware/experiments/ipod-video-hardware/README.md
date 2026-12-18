@@ -23,22 +23,30 @@ goes). `fixtures.mjs` builds synthetic drives in Apple's container format with m
 drives: 512-byte sectors, a firmware partition exactly as long as its images, nothing after them.
 Real iPods differ:
 
-- **Sector size.** Windows-formatted 5G iPods report 2048-byte logical sectors over USB:
-  ipodpatcher prints `Sector size is 2048 bytes` for 32 MB and 64 MB 5G models, including one with a
-  flash adapter ([ipodloader2's install guide](https://github.com/crozone/ipodloader2/blob/master/docs/INSTALL.md)),
-  and Rockbox's iPod Video configuration sets `MAX_VIRT_SECTOR_SIZE 2048` ("larger sectors when
-  accessed via USB"). The partition table counts in that unit and ipodpatcher puts image bytes one
-  sector into each slot (image base 0x800). The tools take the unit from the operating system, or
-  `--sector-size` for files, and prove it against the disk.
-- **Partition size.** iPod5.5Firm measured firmware partitions of 64 MiB, about 125 MiB and
-  192 MiB. The dump limit is 256 MiB.
+- **Sector size.** Apple's firmware 1.3 picks its logical sector size from the hardware: 2048 bytes
+  only on 5.5G hardware (Gestalt `0x000B0011` or later), 512 on the original 5G (`0x000B0005`), as
+  the port session traced in OSOS (`0x2657c8`). A 5G such as the PA002LL therefore most likely
+  reports 512-byte sectors, and its IPSW-13 layout only works at 512. ipodpatcher's
+  `Sector size is 2048 bytes` logs
+  ([ipodloader2's install guide](https://github.com/crozone/ipodloader2/blob/master/docs/INSTALL.md))
+  call 5G and 5.5G alike "Video (aka 5th Generation)", and Rockbox's iPod Video configuration sets
+  `MAX_VIRT_SECTOR_SIZE 2048` for the larger sectors seen over USB. With 2048, the partition table
+  counts in that unit and image bytes start one sector into each slot (image base 0x800). The tools
+  take the unit from the operating system, or `--sector-size` for files, prove it against the disk,
+  and write 2048-byte sectors only with `--allow-2048-sectors`.
+- **Image lookup.** OSOS's image locator (`0xc6100`) reads an image at partition + `devOffset` + one
+  sector and fails unless `devOffset` and the length are whole sectors. Plans keep that true for
+  every image they move or resize.
+- **Partition size.** The emulator's authors found partition 0 on a real iPod exactly as long as
+  its images, with the music volume at 16 MiB; iPod5.5Firm measured firmware partitions of 64 MiB,
+  about 125 MiB and 192 MiB. The dump limit is 256 MiB.
 - **Hibernation.** iPod5.5Firm found a `hibe` image after `aupd` on a real 5.5G and showed the
   iPod's start code can clear its directory entry while the stale image stays
   ([re/hibernation-restore.md](https://github.com/TheFauxDreamer/iPod5.5Firm/blob/main/re/hibernation-restore.md)).
-  `firmware-layout.mjs` reserves the area from the entry, from a cleared slot, or from non-zero
-  bytes after `aupd`: a 4 KiB boot page, a 0x800-byte header, then 64 MB of RAM if it fits, else
-  32 MB, else the rest of the partition. Free space means whole sectors that are all zero and that
-  no image, the directory or the hibernation area claims.
+  `firmware-layout.mjs` reserves the area from the entry, from a cleared slot, or from data after
+  `aupd`: a 4 KiB boot page, a 0x800-byte header, then 64 MB of RAM if it fits, else 32 MB, else the
+  rest of the partition. Free space means whole sectors that are all 0x00 or all 0xFF (erased flash
+  often reads 0xFF) and that no image, the directory or the hibernation area claims.
 
 ## Where the larger OSOS goes
 
@@ -53,8 +61,9 @@ room after OSOS. `osos-install.mjs` picks the first that fits:
    `rsrc` moved or the new firmware, apart from the last few sectors.
 3. **Shift**: `../ipod-video-marker/virtual-disk.mjs` moves `rsrc` and `aupd` up and grows partition
    0 into empty sectors before the music volume, which rewrites the partition table. Only with
-   512-byte sectors, no hibernation area and empty space where things move. This is what the
-   emulator's drives need.
+   512-byte sectors, no hibernation area and empty space where things move. This is what an
+   exact-fit partition 0 needs: the emulator's drives, and the real iPod its authors measured.
+   `make-plan.mjs` prints such a plan but saves it only with `--allow-partition-table`.
 
 Anything else stops with "Not enough room" and the reasons.
 
@@ -102,15 +111,19 @@ and `lba0-original.bin` when needed.
 - checks the plan's files against `plan.json`, and its first-stage sectors against the dump;
 - requires the disk's size, sector size and sector 0 to match the dump (on Windows, the same
   one-iPod check as `dump-head.mjs`);
-- requires every planned sector to be exactly as in the dump before applying, and writes nothing
-  otherwise (an already-written plan is reported as such);
+- before applying, requires the whole head to equal the dump, except the hibernation area, which the
+  iPod rewrites itself; anything else that changed since the backup stops it with nothing written
+  (an already-written plan is reported as such);
 - requires `--allow-partition-table` and a matching `lba0-original.bin` for a plan with LBA 0, and
   `--allow-2048-sectors` for 2048-byte sectors;
 - writes only the planned sectors, in the plan's order, opening disks write-through; reads each one
-  back; flushes; then reads the whole head back and compares it with `after.img`'s hash;
-- with `--restore`, accepts each sector in any state the plan passes through (so an interrupted
-  write can be undone), writes the earlier states in reverse order, and requires the head to equal
-  the dump afterwards.
+  back; flushes; then reads the whole head back and compares it with the plan's result;
+- with `--restore`, requires every sector the plan never writes to equal the dump and every planned
+  sector to be in a state the plan passes through, so an interrupted write can be undone. One sector
+  may be torn if it is the one being written when the write stopped. In the directory it keeps the
+  fields the iPod may rewrite after a flash (the hibernation slot and `aupd`'s id and load addresses,
+  as iPod5.5Firm observed) rather than recreating a hibernation entry. Afterwards the head must
+  equal the dump apart from those.
 
 ## Tests
 
@@ -131,8 +144,10 @@ Synthetic drives in both sector sizes cover:
   differ from their report, no room (hibernation area, music volume, 2048-byte shift), a changed
   dump, a Mac dump and the size limit.
 - **Writes:** check-only, apply, already applied, restore to the original bytes, a different or
-  changed disk, mismatched or tampered plans, missing flags, and restore after a write interrupted
-  in either stage.
+  changed disk, mismatched or tampered plans, missing flags, free space that reads as `0xFF`, the
+  hibernation area changing between steps, the iPod rewriting its own directory fields, and restore
+  after a write interrupted before or after either stage's directory write or torn inside a
+  2048-byte sector.
 
 ## Rehearsal
 

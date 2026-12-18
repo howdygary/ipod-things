@@ -47,7 +47,7 @@ test('shift grows partition 0 only with --allow-partition-table, and writes LBA 
     const { plan } = makePlan(dump, record, patched, { report, allowPartitionTable: true, ...synthetic(stock) });
     assert.equal(plan.strategy, 'shift');
     assert.equal(plan.partitionTable, true);
-    assert.equal(plan.grownSectors, 3);
+    assert.equal(plan.grownSectors, 4);
     assert.equal(plan.steps.at(-1).lba, 0);
     assert.equal(plan.steps.filter(step => step.lba === 0).length, 1);
 });
@@ -66,6 +66,9 @@ test('refuses unknown firmware, builds that differ from their report, and 2048-b
     const big = dumpOf(large);
     const build = patchedOsos(large);
     assert.throws(() => makePlan(big.dump, big.record, build.patched, synthetic(build.stock)), /2048-byte sectors/);
+    const odd = patchedOsos(large, { extra: 0x600 });
+    assert.throws(() => makePlan(big.dump, big.record, odd.patched, { allow2048: true, ...synthetic(odd.stock) }),
+        /osos would not start and end on 2048-byte sector boundaries/);
 });
 
 test('refuses when there is no room, rather than writing into the hibernation area or the music volume', () => {

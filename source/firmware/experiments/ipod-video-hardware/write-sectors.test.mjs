@@ -10,13 +10,17 @@ import { inspectDump, readDump } from './inspect-head.mjs';
 import { makePlan, savePlan } from './make-plan.mjs';
 import { checkPlan, loadPlan, runPlan, writableTarget } from './write-sectors.mjs';
 
-function memoryTarget(buffer, sectorSize, { failAfter = Infinity } = {}) {
+function memoryTarget(buffer, sectorSize, { failAfter = Infinity, tearBytes = 0 } = {}) {
     let writes = 0;
     return {
         size: buffer.length, sectorSize,
         read: (position, length) => Buffer.from(buffer.subarray(position, position + length)),
         write(position, bytes) {
-            if (++writes > failAfter) throw new Error('Unplugged');
+            if (++writes > failAfter) {
+                // A cut-off write may land part of the sector before it stops.
+                bytes.subarray(0, tearBytes).copy(buffer, position);
+                throw new Error('Unplugged');
+            }
             bytes.copy(buffer, position);
         },
         flush() {},
@@ -61,7 +65,7 @@ test('a plan that rewrites LBA 0 needs --allow-partition-table and the saved sec
     assert.throws(() => runPlan(target, { ...bundle, lba0: null }, dump, record, { write: true, allowPartitionTable: true }), /lba0-original\.bin/);
     assert(disk.equals(fixture.drive));
     runPlan(target, bundle, dump, record, { write: true, allowPartitionTable: true });
-    assert.equal(disk.readUInt32LE(446 + 12), fixture.firmwareBytes / 512 + 3);
+    assert.equal(disk.readUInt32LE(446 + 12), fixture.firmwareBytes / 512 + 4);
     runPlan(target, bundle, dump, record, { write: true, restore: true, allowPartitionTable: true });
     assert(disk.equals(fixture.drive));
 });
@@ -77,7 +81,7 @@ test('writes nothing to a different disk, a changed disk, or with a mismatched o
     const changed = Buffer.from(fixture.drive);
     changed[result.plan.steps[3].lba * 512 + 7] ^= 1;
     const snapshot = Buffer.from(changed);
-    assert.throws(() => runPlan(memoryTarget(changed, 512), bundle, dump, record, { write: true }), /changed since the dump/);
+    assert.throws(() => runPlan(memoryTarget(changed, 512), bundle, dump, record, { write: true }), /changed since the backup/);
     assert.throws(() => runPlan(memoryTarget(changed, 512), bundle, dump, record, { write: true, restore: true }), /Something other than this plan/);
     assert(changed.equals(snapshot));
 
@@ -92,14 +96,95 @@ test('writes nothing to a different disk, a changed disk, or with a mismatched o
         /--allow-2048-sectors/);
 });
 
+test('erased flash (0xFF) counts as free space, and restoring puts it back', () => {
+    for (const hibe of [0, 0x2000]) {
+        const { fixture, dump, record, result, bundle } = planFor({ hibe, slackBytes: 0x4000, slackFill: 0xff });
+        assert.equal(result.plan.strategy, 'move rsrc');
+        const disk = Buffer.from(fixture.drive);
+        runPlan(memoryTarget(disk, 512), bundle, dump, record, { write: true });
+        runPlan(memoryTarget(disk, 512), bundle, dump, record, { write: true, restore: true });
+        assert(disk.equals(fixture.drive));
+    }
+});
+
+test('the hibernation area is the iPod\'s; any other change since the backup stops before writing', () => {
+    const { fixture, dump, record, bundle } = planFor({ hibe: 0x2000, slackBytes: 0x4000 });
+    const hibe = fixture.images[3];
+    const ram = fixture.firmwareStart + fixture.base + hibe.devOffset + 0x900;
+    const disk = Buffer.from(fixture.drive);
+    disk[ram] ^= 0x55;
+    const hibernated = Buffer.from(disk);
+    runPlan(memoryTarget(disk, 512), bundle, dump, record, { write: true });
+    disk[ram + 1] ^= 0x55;
+    runPlan(memoryTarget(disk, 512), bundle, dump, record, { write: true, restore: true });
+    hibernated[ram + 1] ^= 0x55;
+    assert(disk.equals(hibernated), 'Everything is restored and the iPod\'s hibernation bytes are kept');
+
+    // A sector the plan never writes: the old rsrc area past the new OSOS, which stage 1 relies on.
+    const stale = fixture.firmwareStart + fixture.base + fixture.images[1].devOffset + 0x700;
+    const changed = Buffer.from(fixture.drive);
+    changed[stale] ^= 1;
+    const snapshot = Buffer.from(changed);
+    assert.throws(() => runPlan(memoryTarget(changed, 512), bundle, dump, record, { write: true }),
+        new RegExp(`changed since the backup \\(first at LBA ${Math.floor(stale / 512)}\\)`));
+    assert(changed.equals(snapshot));
+    const applied = Buffer.from(fixture.drive);
+    runPlan(memoryTarget(applied, 512), bundle, dump, record, { write: true });
+    applied[fixture.firmwareStart + fixture.base + fixture.images[2].devOffset] ^= 1;
+    assert.throws(() => runPlan(memoryTarget(applied, 512), bundle, dump, record, { write: true, restore: true }), /never writes, differs from the backup/);
+});
+
+test('restoring keeps what the iPod wrote into its own directory entries', () => {
+    const { fixture, dump, record, bundle } = planFor({ hibe: 0x2000, slackBytes: 0x4000 });
+    const disk = Buffer.from(fixture.drive);
+    runPlan(memoryTarget(disk, 512), bundle, dump, record, { write: true });
+    // As iPod5.5Firm saw after a flash: the hibe slot cleared and aupd's load address set.
+    const directory = fixture.firmwareStart + 0x4200;
+    disk.fill(0, directory + 3 * 40, directory + 3 * 40 + 36);
+    disk.writeUInt32LE(0xffffffff, directory + 3 * 40 + 36);
+    disk.writeUInt32LE(0x10000000, directory + 2 * 40 + 36);
+    const owned = Buffer.from(disk.subarray(directory + 2 * 40, directory + 4 * 40));
+    assert.throws(() => runPlan(memoryTarget(disk, 512), bundle, dump, record, { write: true }), /changed since the backup|already written/);
+    const result = runPlan(memoryTarget(disk, 512), bundle, dump, record, { write: true, restore: true });
+    assert.equal(result.keptIpodChanges, true);
+    assert(disk.subarray(directory + 2 * 40, directory + 4 * 40).equals(owned), 'The iPod\'s own fields are kept');
+    const expected = Buffer.from(fixture.drive);
+    owned.copy(expected, directory + 2 * 40);
+    assert(disk.equals(expected), 'Everything else is back to the original');
+});
+
+test('a write cut off inside a sector restores, but only at the sector being written', () => {
+    const { fixture, dump, record, result, bundle } = planFor({ sectorSize: 2048, hibe: 0x2000, slackBytes: 0x8000 });
+    const tears = step => !result.oldBytes.subarray(step * 2048, step * 2048 + 512).equals(result.newBytes.subarray(step * 2048, step * 2048 + 512));
+    const candidates = [1, 2].map(stage => result.plan.steps.findIndex((step, index) => step.stage === stage && tears(index)));
+    assert(candidates.every(index => index >= 0));
+    for (const index of candidates) {
+        const disk = Buffer.from(fixture.drive);
+        assert.throws(() => runPlan(memoryTarget(disk, 2048, { failAfter: index, tearBytes: 512 }), bundle, dump, record, { write: true, allow2048: true }), /Unplugged/);
+        const lba = result.plan.steps[index].lba;
+        const torn = disk.subarray(lba * 2048, (lba + 1) * 2048);
+        assert(!torn.equals(result.oldBytes.subarray(index * 2048, (index + 1) * 2048)) && !torn.equals(result.newBytes.subarray(index * 2048, (index + 1) * 2048)));
+        runPlan(memoryTarget(disk, 2048), bundle, dump, record, { write: true, restore: true, allow2048: true });
+        assert(disk.equals(fixture.drive), `restore after a write torn at step ${index}`);
+    }
+    // A damaged sector anywhere else is not a torn write: refuse.
+    const disk = Buffer.from(fixture.drive);
+    assert.throws(() => runPlan(memoryTarget(disk, 2048, { failAfter: 2 }), bundle, dump, record, { write: true, allow2048: true }), /Unplugged/);
+    const later = result.plan.steps.slice(3).find(step => result.plan.steps.filter(other => other.lba === step.lba).length === 1);
+    disk[later.lba * 2048 + 3] ^= 0xff;
+    assert.throws(() => runPlan(memoryTarget(disk, 2048), bundle, dump, record, { write: true, restore: true, allow2048: true }),
+        /hold something this plan never writes/);
+});
+
 test('an interrupted write is refused for re-applying but restores cleanly', () => {
     const { fixture, dump, record, result, bundle } = planFor({ hibe: 0x2000, slackBytes: 0x4000 });
     const firstStage = result.plan.steps.filter(step => step.stage === 1).length;
-    for (const failAfter of [5, firstStage, firstStage + 2]) {
+    // Before and after each stage's directory write, and inside stage 2.
+    for (const failAfter of [1, firstStage - 1, firstStage, firstStage + 2, result.plan.steps.length - 1]) {
         const disk = Buffer.from(fixture.drive);
         assert.throws(() => runPlan(memoryTarget(disk, 512, { failAfter }), bundle, dump, record, { write: true }), /Unplugged/);
         assert(!disk.equals(fixture.drive));
-        assert.throws(() => runPlan(memoryTarget(disk, 512), bundle, dump, record, { write: true }), /changed since the dump/);
+        assert.throws(() => runPlan(memoryTarget(disk, 512), bundle, dump, record, { write: true }), /changed since the backup/);
         runPlan(memoryTarget(disk, 512), bundle, dump, record, { write: true, restore: true });
         assert(disk.equals(fixture.drive), `restore after ${failAfter} writes`);
     }

@@ -52,6 +52,13 @@ function verifyStage(head, stage, before, { sectorSize, ososSha256, movable }) {
     check(after.layout.problems.length === 0, `A planned stage does not read back: ${after.layout.problems.join('; ')}`);
     check(after.start === before.start && after.layout.imageBase === before.layout.imageBase, 'Partition 0 or its image base moved');
     check(after.layout.osos.sha256 === ososSha256, 'OSOS does not read back as planned');
+    // Apple's image lookup (osos 0xc6100) fails unless offset and length are whole sectors.
+    for (const image of after.layout.images) {
+        const was = before.layout.images.find(entry => entry.tag === image.tag);
+        if (was.devOffset === image.devOffset && was.length === image.length) continue;
+        check(image.devOffset % sectorSize === 0 && image.length % sectorSize === 0,
+            `${image.tag} would not start and end on ${sectorSize}-byte sector boundaries`);
+    }
     for (const image of before.layout.images.filter(entry => entry.tag !== 'osos')) {
         const now = after.layout.images.find(entry => entry.tag === image.tag);
         check(now && now.length === image.length && now.slot === image.slot, `${image.tag} is missing or changed in the plan`);

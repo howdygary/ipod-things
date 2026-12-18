@@ -1,27 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // H5: writes a plan from make-plan.mjs to the iPod, or undoes it with --restore. Without --write it
 // only checks. Before writing anything it requires the disk's size, sector size and sector 0 to
-// match the dump, and every planned sector to hold exactly what the plan expects; otherwise it
+// match the dump, the whole head to equal the dump (outside the hibernation area, which the iPod
+// rewrites itself), and every planned sector to hold exactly what the plan expects; otherwise it
 // writes nothing. It writes only the planned sectors, reads each one back, flushes, then reads the
 // whole head back and compares it with the plan's result (or, for --restore, with the dump).
 //   node write-sectors.mjs --disk N --dump C:\ipod-backup\ipod-head.img --plan C:\ipod-backup\plan [--write]
 //        [--restore] [--allow-partition-table] [--allow-2048-sectors]
 //   node write-sectors.mjs --file drive.img [--sector-size N] --dump ... --plan ...   (rehearsal)
-import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
-    CHUNK_BYTES, SECTOR_SIZES, check, checkWindowsDisk, hex, isDevicePath, queryWindowsDisks, sha256,
+    CHUNK_BYTES, SECTOR_SIZES, check, checkWindowsDisk, displayPath, hex, isDevicePath, queryWindowsDisks, sha256,
 } from './disk-head.mjs';
+import { SLOT_BYTES } from './firmware-layout.mjs';
 import { readDump } from './inspect-head.mjs';
+import { firmwareOf } from './osos-install.mjs';
 
 /** A disk or image opened for reading and writing. */
 export function writableTarget(file, { sectorSize, size, kind }) {
     check(SECTOR_SIZES.includes(sectorSize), `${sectorSize}-byte sectors are not supported`);
     if (kind === 'file') {
-        check(!isDevicePath(file) && fs.statSync(file).isFile(), `${file} is not a regular file`);
+        check(!isDevicePath(file) && fs.statSync(file).isFile(), `${displayPath(file)} is not a regular file`);
         size = fs.statSync(file).size;
     }
     // 'rs+' asks Windows for write-through, so each write reaches the disk before the read-back.
@@ -82,16 +84,53 @@ export function checkPlan(bundle, dump, record) {
     return bundle;
 }
 
-function hashHead(target, bytes) {
-    const hash = createHash('sha256');
-    for (let position = 0; position < bytes; position += CHUNK_BYTES) hash.update(target.read(position, Math.min(CHUNK_BYTES, bytes - position)));
-    return hash.digest('hex');
+function scanHead(target, bytes, sectorSize, visit) {
+    for (let position = 0; position < bytes; position += CHUNK_BYTES) {
+        const chunk = target.read(position, Math.min(CHUNK_BYTES, bytes - position));
+        for (let at = 0; at < chunk.length; at += sectorSize) visit((position + at) / sectorSize, chunk.subarray(at, at + sectorSize));
+    }
+}
+
+// Directory bytes the iPod itself may rewrite after a flash: the hibernation slot (entry or cleared)
+// and aupd's id, address and load address (iPod5.5Firm, re/hibernation-restore.md). A restore keeps
+// what the iPod wrote there rather than recreating a hibernation entry.
+function ownedBytes(layout, firmwareStart, sectorSize) {
+    const at = firmwareStart + layout.header.directoryOffset;
+    const owned = new Map();
+    const add = (offset, length) => {
+        for (let index = 0; index < length; ++index) {
+            const lba = Math.floor((at + offset + index) / sectorSize);
+            if (!owned.has(lba)) owned.set(lba, new Set());
+            owned.get(lba).add(at + offset + index - lba * sectorSize);
+        }
+    };
+    for (const slot of layout.slots) {
+        if (slot.kind === 'cleared' || slot.tag === 'hibe') add(slot.slot * SLOT_BYTES, SLOT_BYTES);
+        if (slot.tag === 'aupd') for (const word of [8, 20, 36]) add(slot.slot * SLOT_BYTES + word, 4);
+    }
+    return owned;
+}
+
+function sameExcept(a, b, skip) {
+    if (!skip) return a.equals(b);
+    for (let index = 0; index < a.length; ++index) if (a[index] !== b[index] && !skip.has(index)) return false;
+    return true;
+}
+
+function keepOwned(bytes, current, skip) {
+    if (!skip) return bytes;
+    const merged = Buffer.from(bytes);
+    for (const index of skip) merged[index] = current[index];
+    return merged;
 }
 
 /**
- * Applies (or with `restore`, undoes) a checked plan on `target`. Without `write` it stops after the
- * checks. Applying requires every planned sector to be as in the dump. Restoring accepts each sector
- * in any state the plan passes through, so an interrupted write can be undone.
+ * Applies (or with `restore`, undoes) a checked plan on `target`; without `write` it stops after the
+ * checks. The hibernation area is never compared: the iPod rewrites it itself.
+ * Applying requires the whole head to equal the dump. Restoring requires every sector the plan never
+ * writes to equal the dump and every planned sector to be in a state the plan passes through; the
+ * directory may also carry the iPod's own updates, which are kept. One sector may be torn, if it is
+ * the one an interrupted write was writing.
  */
 export function runPlan(target, { plan, oldBytes, newBytes, lba0 }, dump, record, {
     restore = false, write = false, allowPartitionTable = false, allow2048 = false, log = () => {},
@@ -101,54 +140,99 @@ export function runPlan(target, { plan, oldBytes, newBytes, lba0 }, dump, record
     check(sectorSize === 512 || allow2048, `${sectorSize}-byte sectors: add --allow-2048-sectors, as for the plan`);
     check(target.size === record.diskBytes, `The disk is ${target.size} bytes; the dump's disk was ${record.diskBytes}`);
     const steps = plan.steps.map((step, index) => ({
-        ...step, oldBytes: oldBytes.subarray(index * sectorSize, (index + 1) * sectorSize), newBytes: newBytes.subarray(index * sectorSize, (index + 1) * sectorSize),
+        ...step, index,
+        oldBytes: oldBytes.subarray(index * sectorSize, (index + 1) * sectorSize),
+        newBytes: newBytes.subarray(index * sectorSize, (index + 1) * sectorSize),
     }));
-    const touchesLba0 = steps.some(step => step.lba === 0);
-    if (touchesLba0) {
+    if (steps.some(step => step.lba === 0)) {
         check(allowPartitionTable, 'This plan rewrites the partition table (LBA 0); add --allow-partition-table');
         check(lba0?.equals(dump.subarray(0, sectorSize)), "lba0-original.bin is missing or differs from the dump's sector 0");
     }
-    const states = new Map();
-    const last = new Map();
-    for (const step of steps) {
-        if (!states.has(step.lba)) states.set(step.lba, new Set([step.before]));
-        states.get(step.lba).add(step.after);
-        last.set(step.lba, step.after);
-    }
-    const current = new Map([...states.keys()].map(lba => [lba, sha256(target.read(lba * sectorSize, sectorSize))]));
-    check(restore || ![...states.keys()].every(lba => current.get(lba) === last.get(lba)),
-        'This plan is already written to this disk. Nothing was written; use --restore to undo it.');
-    const lba0Now = sha256(target.read(0, sectorSize));
-    check(lba0Now === record.head.lba0Sha256 || (restore && lba0Now === last.get(0)),
-        "Sector 0 differs from the dump's: this is not the disk the dump came from, or its partition table changed");
-    const unexpected = [...states.keys()].filter(lba => restore ? !states.get(lba).has(current.get(lba))
-        : current.get(lba) !== steps.find(step => step.lba === lba).before);
-    check(unexpected.length === 0, `${unexpected.length} planned sector(s) differ from what the plan expects (first: LBA ${unexpected[0]}). ` +
-        (restore ? 'Something other than this plan changed them.' : 'They changed since the dump.') + ' Nothing was written.');
+    const { start, layout } = firmwareOf(dump, sectorSize);
+    const area = layout.hibernation;
+    const iPodWrites = lba => Boolean(area) && lba * sectorSize < start + area.end && (lba + 1) * sectorSize > start + area.start;
+    check(!steps.some(step => iPodWrites(step.lba)), 'The plan writes into the hibernation area');
+    const owned = restore ? ownedBytes(layout, start, sectorSize) : new Map();
+    const original = lba => dump.subarray(lba * sectorSize, (lba + 1) * sectorSize);
+    const planned = new Set(steps.map(step => step.lba));
+    const finalBytes = new Map(steps.map(step => [step.lba, step.newBytes]));
+    const planResult = lba => finalBytes.get(lba) ?? original(lba);
+    const matches = (lba, bytes, expected) => iPodWrites(lba) || sameExcept(bytes, expected, owned.get(lba));
 
-    const pending = (restore ? [...steps].reverse() : steps).filter(step => {
-        const [from, to] = restore ? [step.after, step.before] : [step.before, step.after];
-        if (current.get(step.lba) !== from) return false;
-        current.set(step.lba, to);
-        return true;
+    const current = new Map();
+    let changed = -1;
+    let unwritten = -1;
+    scanHead(target, record.head.bytes, sectorSize, (lba, bytes) => {
+        if (planned.has(lba)) current.set(lba, Buffer.from(bytes));
+        if (changed < 0 && !(restore && planned.has(lba)) && !matches(lba, bytes, original(lba))) changed = lba;
+        if (unwritten < 0 && !matches(lba, bytes, planResult(lba))) unwritten = lba;
     });
-    if (!write) return { checked: states.size, pending: pending.length, written: 0 };
+    check(changed !== 0, "Sector 0 differs from the dump's: this is not the disk the dump came from, or its partition table changed");
+
+    let pending;
+    if (!restore) {
+        check(unwritten >= 0, 'This plan is already written to this disk. Nothing was written; use --restore to undo it.');
+        check(changed < 0, `The iPod's firmware area changed since the backup (first at LBA ${changed}). Nothing was written; make a new backup and plan.`);
+        pending = steps.map(step => ({ step, from: step.oldBytes, bytes: step.newBytes }));
+    } else {
+        check(changed < 0, `LBA ${changed}, which this plan never writes, differs from the backup. Nothing was written.`);
+        const walk = torn => {
+            const state = new Map(current);
+            const out = [];
+            for (const step of [...steps].reverse()) {
+                if (torn && step.lba === torn.lba && step.index > torn.index) continue;
+                const now = state.get(step.lba);
+                const skip = owned.get(step.lba);
+                if (step === torn || sameExcept(now, step.newBytes, skip)) {
+                    const bytes = keepOwned(step.oldBytes, now, skip);
+                    out.push({ step, from: now, bytes });
+                    state.set(step.lba, bytes);
+                } else if (!steps.some(other => other.lba === step.lba && other.index <= step.index && sameExcept(now, other.oldBytes, skip))) {
+                    // Neither written by this step nor in a state from before it.
+                    return null;
+                }
+            }
+            return out;
+        };
+        pending = walk(null);
+        if (!pending) {
+            // A write cut off inside a sector: only the step being written then may be unknown, with
+            // every earlier step written and every later one not.
+            const known = lba => steps.some(step => step.lba === lba &&
+                (sameExcept(current.get(lba), step.oldBytes, owned.get(lba)) || sameExcept(current.get(lba), step.newBytes, owned.get(lba))));
+            const unknown = [...planned].filter(lba => !known(lba));
+            const prefix = k => {
+                const state = new Map();
+                for (const step of steps) if (!state.has(step.lba)) state.set(step.lba, step.oldBytes);
+                for (const step of steps.slice(0, k)) state.set(step.lba, step.newBytes);
+                return [...planned].every(lba => lba === steps[k].lba || sameExcept(current.get(lba), state.get(lba), owned.get(lba)));
+            };
+            const torn = unknown.length === 1 ? steps.find(step => step.lba === unknown[0] && prefix(step.index)) : undefined;
+            pending = torn ? walk(torn) : null;
+            check(pending, `${unknown.length || 'Some'} planned sector(s) hold something this plan never writes (first: LBA ${unknown[0] ?? '?'}). ` +
+                'Something other than this plan changed them. Nothing was written.');
+        }
+    }
+    if (!write) return { checked: planned.size, pending: pending.length, written: 0 };
 
     let written = 0;
-    for (const step of pending) {
-        const [from, to, bytes] = restore ? [step.after, step.before, step.oldBytes] : [step.before, step.after, step.newBytes];
+    for (const { step, from, bytes } of pending) {
         const position = step.lba * sectorSize;
-        check(sha256(target.read(position, sectorSize)) === from, `LBA ${step.lba} changed while writing; stopped after ${written} sector(s)`);
+        check(target.read(position, sectorSize).equals(from), `LBA ${step.lba} changed while writing; stopped after ${written} write(s)`);
         target.write(position, bytes);
-        check(sha256(target.read(position, sectorSize)) === to, `LBA ${step.lba} did not read back as written; stopped after ${written} sector(s)`);
+        check(target.read(position, sectorSize).equals(bytes), `LBA ${step.lba} did not read back as written; stopped after ${written} write(s)`);
         written += 1;
         if (written % 1024 === 0) log(`${written} of ${pending.length} sectors written`);
     }
     target.flush();
-    const expected = restore ? record.head.sha256 : plan.after.sha256;
-    check(hashHead(target, record.head.bytes) === expected,
-        restore ? 'After restoring, the head does not match the dump' : "After writing, the head does not match the plan's result");
-    return { checked: states.size, pending: pending.length, written };
+    let wrong = -1;
+    let kept = false;
+    scanHead(target, record.head.bytes, sectorSize, (lba, bytes) => {
+        if (wrong < 0 && !matches(lba, bytes, restore ? original(lba) : planResult(lba))) wrong = lba;
+        if (owned.has(lba) && !bytes.equals(original(lba))) kept = true;
+    });
+    check(wrong < 0, `${restore ? 'After restoring, the head does not match the dump' : "After writing, the head does not match the plan's result"} (first at LBA ${wrong})`);
+    return { checked: planned.size, pending: pending.length, written, keptIpodChanges: kept };
 }
 
 function main() {
@@ -187,6 +271,7 @@ function main() {
             console.log('Nothing to restore: the head already matches the dump.');
         } else {
             console.log(`${values.restore ? 'Restored' : 'Changed'} ${result.checked} sectors in ${result.written} writes; each read back correctly, and the whole head now matches ${values.restore ? 'the dump' : "the plan's result"}.`);
+            if (result.keptIpodChanges) console.log("The iPod had updated its own entries in the firmware directory (hibernation, updater); those were kept.");
             console.log('Next: eject the iPod, unplug it, then hold Menu and Select until the Apple logo appears.');
         }
     } finally {

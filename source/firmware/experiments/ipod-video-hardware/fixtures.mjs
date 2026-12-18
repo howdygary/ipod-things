@@ -20,7 +20,7 @@ export function dumpOf(fixture) {
 }
 
 /** A longer "build" of the fixture's OSOS: two words changed and bytes appended, with its report. */
-export function patchedOsos(fixture, { extra = 0x600, sites = [0x100, 0x200] } = {}) {
+export function patchedOsos(fixture, { extra = 0x800, sites = [0x100, 0x200] } = {}) {
     const stock = fixture.images[0].bytes;
     const patched = Buffer.concat([stock, pattern(extra, 5)]);
     for (const at of sites) patched.writeUInt32LE((stock.readUInt32LE(at) ^ 0xffffffff) >>> 0, at);
@@ -41,7 +41,7 @@ export function patchedOsos(fixture, { extra = 0x600, sites = [0x100, 0x200] } =
 export function syntheticDrive({
     sectorSize = 512, base = sectorSize, firmwareStartSector = 63,
     images = [['osos', 0x1000], ['rsrc', 0x800], ['aupd', 0x800]],
-    hibe = 0, cleared = false, tail = null, slackBytes = 4 * sectorSize, gapSectors = 4, dataSectors = 64,
+    hibe = 0, cleared = false, tail = null, slackBytes = 4 * sectorSize, slackFill = 0, gapSectors = 4, dataSectors = 64,
 } = {}) {
     let devOffset = base >= 0x800 ? 0x4800 : 0x4400;
     const placed = images.map(([tag, length], index) => {
@@ -88,6 +88,7 @@ export function syntheticDrive({
         image.bytes.copy(partition, base + image.devOffset);
     });
     if (cleared) partition.writeUInt32LE(0xffffffff, 0x4200 + placed.length * 40 + 36);
+    partition.fill(slackFill, used);
     if (tail) tail.copy(partition, lastEnd);
 
     const dataStart = dataStartSector * sectorSize;

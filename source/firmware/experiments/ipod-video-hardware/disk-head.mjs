@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -39,6 +40,14 @@ export function check(condition, message) {
 
 export const isDevicePath = value => /^\\\\[.?]\\/.test(value) || /^\/dev\//.test(value);
 
+/** A path for output people may paste back: the home folder shows as %USERPROFILE% (or ~). */
+export function displayPath(file) {
+    const resolved = path.resolve(file);
+    const inside = path.relative(os.homedir(), resolved);
+    if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) return resolved;
+    return path.join(process.platform === 'win32' ? '%USERPROFILE%' : '~', inside);
+}
+
 function sourceOver(fd, { kind, description, size, sectorSize }) {
     check(SECTOR_SIZES.includes(sectorSize), `${sectorSize}-byte sectors are not supported (only ${SECTOR_SIZES.join(' or ')})`);
     check(Number.isSafeInteger(size) && size > 0 && size % sectorSize === 0, `Unusable disk size ${size}`);
@@ -67,7 +76,7 @@ function sourceOver(fd, { kind, description, size, sectorSize }) {
 export function fileSource(file, sectorSize) {
     check(!isDevicePath(file), 'Use --disk or --device for disks, not --file');
     const resolved = path.resolve(file);
-    check(fs.statSync(resolved).isFile(), `${resolved} is not a regular file`);
+    check(fs.statSync(resolved).isFile(), `${displayPath(resolved)} is not a regular file`);
     const fd = fs.openSync(resolved, 'r');
     try {
         return sourceOver(fd, { kind: 'file', description: resolved, size: fs.fstatSync(fd).size, sectorSize });
@@ -210,7 +219,7 @@ export function newOutputPath(file, { forbiddenDriveLetters = [], suffixes = [''
     check(relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative),
         'Keep this file outside the Git worktree: it holds Apple firmware and iPod data');
     fs.mkdirSync(path.dirname(real), { recursive: true });
-    for (const suffix of suffixes) check(!fs.existsSync(real + suffix), `${real + suffix} already exists; nothing is overwritten`);
+    for (const suffix of suffixes) check(!fs.existsSync(real + suffix), `${displayPath(real + suffix)} already exists; nothing is overwritten`);
     return real;
 }
 
