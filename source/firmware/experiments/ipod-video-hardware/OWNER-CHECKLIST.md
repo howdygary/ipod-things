@@ -1,23 +1,29 @@
-# Your iPod Video: test checklist
+# GaryOS on your iPod Video: test checklist
 
-**Part 1 of 2: read-only.** Part 1 copies the start of your iPod's disk (the partition table and
-Apple's firmware, between about 16 and 256 MB, not your music) to your computer, reads it twice and
-checks both reads match. Nothing on the iPod changes. Part 2, the install test, comes later with its
-own steps and needs your explicit go-ahead.
+GaryOS is Apple's iPod Video firmware 1.3 with one addition: album folders you copy into a `Music`
+folder on the iPod show up in its Music menus, without iTunes. Settings > About shows `1.3 GaryOS`.
+
+- **Part 1 (read-only):** copies the start of the iPod's disk (the partition table and Apple's
+  firmware, between about 16 and 256 MB, not your music) to your computer, twice, and checks both
+  copies match. Nothing on the iPod changes.
+- **Part 2 (install):** builds GaryOS on your PC from Apple's own update file and writes it to the
+  iPod. Only after you've approved the exact plan from step 8. It can be undone at any time.
 
 You need Windows 10 or 11, the iPod and its USB cable, a USB stick or external drive for a second
-copy of the backup, and about 15 minutes.
+copy of the backup, and about 15 minutes per part.
 
-## 1. Prepare (no commands)
+## Part 1
 
-1. Back up the music and photos you care about. Part 1 doesn't touch them, but a backup is cheap.
+### 1. Prepare (no commands)
+
+1. Back up the music and photos you care about. Neither part touches them, but a backup is cheap.
 2. If iTunes is installed: Edit > Preferences > Devices, tick "Prevent iPods, iPhones, and iPads
    from syncing automatically", then OK. Never click Restore or Update during this test.
 3. Charge the iPod. Use a cable you trust, plugged straight into the computer, not a hub.
 4. On the iPod, open Settings > About and write down **Version** and **Model**. Don't share the
    serial number.
 
-## 2. Install Git and Node.js (once)
+### 2. Install Git and Node.js (once)
 
 Open PowerShell as administrator: Start, type `PowerShell`, right-click **Windows PowerShell**,
 choose **Run as administrator**, then **Yes**. Paste:
@@ -35,7 +41,7 @@ git --version
 node --version
 ```
 
-## 3. Download the toolkit
+### 3. Download the toolkit
 
 ```powershell
 $work = "$HOME\ipod-work"
@@ -44,9 +50,9 @@ git clone --depth 1 -b howdygary-ipod-video-hardware-toolkit https://github.com/
 $hw = "$work\ipod-things\source\firmware\experiments\ipod-video-hardware"
 ```
 
-If you open a new window later, paste the `$work = ...` and `$hw = ...` lines again first.
+Whenever you open a new window, paste the `$work = ...` and `$hw = ...` lines again first.
 
-## 4. Back up the start of the iPod's disk
+### 4. Back up the start of the iPod's disk
 
 1. Plug in the iPod and wait until it shows "Do not disconnect" or "Connected". **If Windows asks
    to format or initialize a disk, click Cancel**, every time.
@@ -78,7 +84,7 @@ If you open a new window later, paste the `$work = ...` and `$hw = ...` lines ag
    The last line must print `True`.
 5. Eject the iPod (File Explorer: right-click it, **Eject**) and unplug it. It works as before.
 
-## 5. Check the backup and send the result
+### 5. Check the backup and send the result
 
 ```powershell
 node "$hw\inspect-head.mjs" "$HOME\ipod-backup\ipod-head.img" | Set-Content "$HOME\ipod-backup\inspect.json"
@@ -94,29 +100,133 @@ Send back:
 None of these contain the serial number, the iPod's name or your folder names. **Don't send the
 backup files.**
 
-## Where the backup lives
+## Part 2
 
-`ipod-head.img` and `ipod-head.img.json`, in the `ipod-backup` folder of your home folder, plus the
-second copy. Keep both until the whole test is finished and you've decided what to keep.
+Start only when you've been told part 1's result looks right.
 
-- They're the way back: part 2 uses them to undo its change.
-- Never put them on the iPod or in the `ipod-work` folder, and never upload, email or share them.
-  They contain Apple's firmware and may contain a snapshot of the iPod's memory.
-
-## Getting ready for part 2 (optional, now)
-
-Part 2 builds the music-folder firmware on your PC from Apple's own update file, then installs it
-with its own checklist. It needs one more tool, a compiler pinned to the exact version that was
-tested, so that your build is byte-for-byte the one that was rehearsed:
+### 6. Update the toolkit and add the compiler (once)
 
 ```powershell
+git -C "$work\ipod-things" pull --ff-only
 winget install --id MartinStorsjo.LLVM-MinGW.UCRT -e --version 23.1.4-20261020 --accept-source-agreements --accept-package-agreements
 ```
 
-Open a new administrator PowerShell, then check that it prints `clang version 23.1.4`:
+Close the window, open a new administrator PowerShell, paste the `$work` and `$hw` lines, then
+check that this prints `clang version 23.1.4`:
 
 ```powershell
 clang --version
 ```
 
-That's all part 2 needs: Git, Node.js and this compiler. No Rust, no emulator and no iTunes.
+The compiler is pinned so your GaryOS is byte-for-byte the one that was tested.
+
+### 7. Build GaryOS (the iPod can stay unplugged)
+
+This downloads Apple's iPod Video 1.3 update from Apple and checks it, then builds GaryOS from it:
+
+```powershell
+$fw = "$HOME\ipod-backup\garyos"
+New-Item -ItemType Directory -Force $fw | Out-Null
+Set-Location $fw
+$ProgressPreference = 'SilentlyContinue'
+Invoke-WebRequest https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2965.20080313.R45jT/iPod_13.1.3.ipsw -OutFile iPod_13.1.3.ipsw
+if ((Get-FileHash iPod_13.1.3.ipsw).Hash -ne '66AAD071F960061DCFBDFE69773A698A59B9635C18BA9CB4478F57FD69306CB7') { throw 'Unexpected download' }
+tar -xf iPod_13.1.3.ipsw Firmware-13.6.3
+node -e "const fs=require('node:fs');fs.writeFileSync(process.argv[2],fs.readFileSync(process.argv[1]).subarray(0x4600,0x73a000),{flag:'wx'});" Firmware-13.6.3 package-13.osos.bin
+if ((Get-FileHash package-13.osos.bin).Hash -ne 'F7B7670BAFD1D6AC45EFFA00B4D314550C030218A953468CFC6057D6D80E6EA7') { throw 'Unexpected firmware' }
+node "$work\ipod-things\source\firmware\experiments\ipod-video-sync\build.mjs" --input package-13.osos.bin --output-dir build | Out-Null
+(Get-FileHash build\osos-vsync.bin).Hash
+```
+
+The last line must print:
+
+```text
+82BCFC6A378215F57EE282AE8D79725F8A9E9A1C91254507F19833673CA4E7D4
+```
+
+If anything else prints or a command fails, stop and send it.
+
+### 8. Make the plan and send it (the iPod can stay unplugged)
+
+```powershell
+node "$hw\make-plan.mjs" --dump "$HOME\ipod-backup\ipod-head.img" --build "$fw\build" --expect-osos-sha256 82bcfc6a378215f57ee282ae8d79725f8a9e9a1c91254507f19833673ca4e7d4 --out "$HOME\ipod-backup\garyos-plan"
+```
+
+It prints the plan and writes nothing to the iPod. Send everything it printed. **Wait for a
+go-ahead for this exact plan before step 9.**
+
+- If it ends with `Stopped: This plan rewrites the partition table`, that's expected on some iPods:
+  the firmware area has no spare room, so the plan grows it. Nothing was saved. Send what it printed;
+  if you get the go-ahead, run the same command again with ` --allow-partition-table` added at the
+  end, and add it to both commands in step 9 and in Undo too.
+- Any other `Stopped:` line: stop and send it.
+
+### 9. Install GaryOS (only after the go-ahead)
+
+1. Plug in the iPod; cancel any format prompt. Run `node "$hw\dump-head.mjs" --list` for its disk
+   number `N` (it can change between plug-ins).
+2. Check, which writes nothing:
+
+   ```powershell
+   node "$hw\write-sectors.mjs" --disk N --dump "$HOME\ipod-backup\ipod-head.img" --plan "$HOME\ipod-backup\garyos-plan"
+   ```
+
+   It must print `Check passed`. If it says the iPod's firmware area changed since the backup, the
+   iPod has updated something itself: stop and send that line (you'll be asked for a fresh backup).
+3. Install:
+
+   ```powershell
+   node "$hw\write-sectors.mjs" --disk N --dump "$HOME\ipod-backup\ipod-head.img" --plan "$HOME\ipod-backup\garyos-plan" --write
+   ```
+
+   It takes a few seconds and prints `each read back correctly`. If it prints `Stopped:`, leave
+   the iPod connected and send that line.
+4. Eject the iPod in File Explorer and unplug it. Then reset it: hold **Menu** and **Select**
+   together until the Apple logo appears.
+
+### 10. Try GaryOS
+
+1. Settings > About shows Version **`1.3 GaryOS`**.
+2. Play a song you already had, and browse the Music menus.
+3. Reset twice more (Menu + Select). It should start every time.
+4. Add music: plug in the iPod, open its drive in File Explorer, create a folder named `Music` at
+   the top, and copy album folders (MP3 or AAC) into it. Eject and unplug. The iPod may show
+   "Updating Library" for a while. Then Music > Songs lists them; play one.
+
+Send back what you saw, especially anything that didn't work.
+
+## Undo: back to Apple's 1.3
+
+With the iPod plugged in and its disk number from `--list`:
+
+```powershell
+node "$hw\write-sectors.mjs" --disk N --dump "$HOME\ipod-backup\ipod-head.img" --plan "$HOME\ipod-backup\garyos-plan" --restore
+node "$hw\write-sectors.mjs" --disk N --dump "$HOME\ipod-backup\ipod-head.img" --plan "$HOME\ipod-backup\garyos-plan" --restore --write
+```
+
+Add ` --allow-partition-table` to both if you used it in step 8. The first command checks; the
+second prints `each read back correctly, and the whole head now matches the dump`. It may add
+that the iPod had updated its own entries, which is fine. Eject, unplug and reset: Settings > About
+shows `1.3` again. Your music stays. Songs you added to `Music` still appear in the menus, but
+Apple's 1.3 can't play them from there.
+
+## If the iPod doesn't start after the install
+
+1. Reset it: hold Menu and Select for 6 to 8 seconds, until the Apple logo.
+2. Put it in Disk Mode: as soon as the Apple logo appears, hold **Select** and **Play/Pause** until
+   the Disk Mode screen.
+3. Plug it in and run the two Undo commands.
+4. If Disk Mode doesn't appear, stop and ask. Don't use iTunes Restore: it erases the iPod and may
+   not work with its flash storage.
+
+## Where the files live
+
+Everything private is in the `ipod-backup` folder in your home folder, plus the second copy:
+
+- `ipod-head.img` and `ipod-head.img.json`: the backup from part 1. It's the way back: Undo uses it.
+- `garyos`: Apple's update file and your GaryOS build.
+- `garyos-plan`: the plan, including the bytes it writes and the bytes it replaces.
+
+Keep them until you've decided to stay with GaryOS or go back. Never put them on the iPod or in the
+`ipod-work` folder, and never upload, email or share them: they contain Apple's firmware and may
+contain a snapshot of the iPod's memory.

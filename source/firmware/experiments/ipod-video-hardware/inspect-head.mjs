@@ -35,14 +35,12 @@ export function inspectDump(dump, record) {
     const geometry = dumpGeometry(dump, record);
     const { sectorSize, mbr, firmwareStart, firmwareEnd, dataStart } = geometry;
     const layout = readFirmwareLayout(dump.subarray(firmwareStart, firmwareEnd), { sectorSize });
-    let markerTool = 'Not applicable: it assumes 512-byte sectors';
-    if (sectorSize === 512) {
-        const legacy = inspectLayout(memoryDisk(dump));
-        markerTool = {
-            layoutUnderstood: legacy.layoutUnderstood, problem: legacy.problem, identity: legacy.osos?.identity,
-            slackBytesInFirmwarePartition: legacy.slackBytesInFirmwarePartition, sectorsBeforeNextPartition: legacy.sectorsBeforeNextPartition,
-        };
-    }
+    // The marker experiment's own reader, as an independent cross-check.
+    const legacy = inspectLayout(memoryDisk(dump));
+    const markerTool = {
+        layoutUnderstood: legacy.layoutUnderstood, problem: legacy.problem, sectorSize: legacy.sectorSize, identity: legacy.osos?.identity,
+        slackBytesInFirmwarePartition: legacy.slackBytesInFirmwarePartition, sectorsBeforeNextPartition: legacy.sectorsBeforeNextPartition,
+    };
     const source = record.source ?? {};
     const report = {
         status: 'Read-only inspection of a dump; nothing was written',

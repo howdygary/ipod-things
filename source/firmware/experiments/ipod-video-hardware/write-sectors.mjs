@@ -267,7 +267,8 @@ function main() {
         });
         const action = values.restore ? 'restore' : 'write';
         if (!values.write) {
-            console.log(`Check passed: ${result.checked} sectors would change (${result.pending} writes; the directory sector once per stage). ` +
+            const extra = result.pending > result.checked ? ' (the directory sector is written once per stage)' : '';
+            console.log(`Check passed: ${result.checked} sectors would change in ${result.pending} writes${extra}. ` +
                 `Nothing was written; add --write to ${action}.`);
         } else if (values.restore && result.written === 0) {
             console.log('Nothing to restore: the head already matches the dump.');

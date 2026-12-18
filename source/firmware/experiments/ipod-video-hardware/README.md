@@ -86,7 +86,7 @@ Anything else stops with "Not enough room" and the reasons.
   (the iPod's name).
 
 `inspect-head.mjs` checks the dump against its record (size, SHA-256, partition table) and prints a
-report without paths. For 512-byte dumps it also includes `virtual-disk.mjs`'s own inspection.
+report without paths. It also includes `virtual-disk.mjs`'s own inspection as a cross-check.
 
 `make-plan.mjs` stops unless:
 
@@ -154,18 +154,23 @@ Synthetic drives in both sector sizes cover:
 Each run uses a copy of a drive image as the "iPod":
 
 1. `dump-head.mjs`, then `inspect-head.mjs`.
-2. `make-plan.mjs` with the F2 build (`2a06a6ca…`, five patch sites, 0x74f000 bytes).
-3. `write-sectors.mjs`: check, then `--write`.
-4. Boot a throwaway copy in the emulator with batch 1 of `make-samples.mjs` (generic names) in
-   `Music`.
-5. `--restore`, then boot the restored drive.
+2. `make-plan.mjs` with the GaryOS build (`82bcfc6a…`, six patch sites, 0x74f000 bytes) and
+   `--expect-osos-sha256`.
+3. `write-sectors.mjs`: check, then `--write`; the head must equal the plan's `after.img`, and
+   writing again is refused as already written.
+4. Boot throwaway copies in the emulator: Settings > About, then batch 1 of `make-samples.mjs`
+   (generic names) in `Music`: Artists, Albums, Songs, play.
+5. `--restore`, then boot the restored drive: Settings > About.
 
 | Drive | Plan | Result |
 |---|---|---|
-| Emulator drive: `make-disk`, 512-byte sectors, partition 0 exactly 27,140 sectors | Shift: 10,768 sectors (5.3 MiB), LBA 0 grows partition 0 by 203 sectors; refused without `--allow-partition-table` | Written in 2 s. Synced 3 tracks; Songs listed them; an MP3 played to 0:02. Restore byte-identical (SHA-256 of all 2 GiB); stock About: `1.3`, 521 ATA commands as before |
-| Real-like, 512-byte sectors: 64 MiB partition 0 with boot page and 32 MB `hibe` after `aupd`, music volume at 64 MiB | Move `rsrc` past the hibernation area: 8,842 sectors (4.3 MiB) in 2 stages, no LBA 0 | Written in 1 s. RetailOS loaded `rsrc` from its new place (menus drawn), synced 3 tracks, an MP3 played to 0:02. Restore byte-identical; stock About: `1.3` |
-| Lab, 2048-byte sectors: image base 0x800, the same partition shape | Move `rsrc`: 2,232 sectors (4.4 MiB), no LBA 0 | Written and restored byte-identically. Not bootable in the emulator. |
+| Emulator drive: `make-disk`, 512-byte sectors, partition 0 exactly 27,140 sectors, 5G hardware | Shift: 10,769 sectors (5.3 MiB) including LBA 0, which grows partition 0 by 203 sectors. Printed but not saved without `--allow-partition-table` | About: `1.3 GaryOS`. Synced 3 tracks; Songs listed them; an MP3 played to 0:02. Restore byte-identical (SHA-256 of all 2 GiB); About: `1.3`, 521 ATA commands as before |
+| Real-like, 512-byte sectors: 64 MiB partition 0 with boot page and 32 MB `hibe` after `aupd`, music volume at 64 MiB | Move `rsrc` past the hibernation area: 8,843 sectors (4.3 MiB) in 2 stages, no LBA 0 | About: `1.3 GaryOS`; RetailOS loaded `rsrc` from its new place. Synced 3 tracks; Songs listed them. The player stalled at 0:00 with this library (caveat below); with only its two MP3s an MP3 played to 0:03. Restore byte-identical; About: `1.3` |
+| The port session's 2048-byte drive (`drive-2048.mjs`, 5.5G hardware via `--rdval=0x4001591c=0x000b0011`): image base 0x800, 64 MiB partition 0, 32 MB `hibe` | Move `rsrc`: 2,233 sectors (4.4 MiB), no LBA 0, with `--allow-2048-sectors` | About: `1.3 GaryOS`. Synced 3 tracks; Songs listed them. The player stalled at 0:00 with this library; with one folder name a character longer, one MP3 played to its end and the next advanced. Restore byte-identical; About: `1.3` |
 
-Emulator caveat (from the F2 report): its player sometimes stalls at 0:00 depending on where files
-sit on the drive. A run that moved FSInfo's next-free hint before the first boot stalled; the same
-drive without that move played, frame for frame like the F2 suite.
+The F2 build (`2a06a6ca…`) passed the same three rehearsals earlier, playing an MP3 on each.
+
+Emulator caveat (from the F2 report): the emulator's player sometimes stalls at 0:00 depending on
+where files sit on the drive and in memory, whatever the firmware. Here a moved FSInfo hint, a
+144-byte larger payload or a one-character folder name flipped it either way, and every stall was
+at 0:00 with the songs listed and the database written.

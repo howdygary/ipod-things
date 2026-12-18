@@ -48,7 +48,8 @@ test('2048-byte dump with a hibernation entry: image base 0x800 and the area sta
     assert.deepEqual(report.hibernation.area, [hex(fixture.lastEnd), hex(0x800 + hibe.devOffset + hibe.length)]);
     assert.equal(report.hibernation.source, 'directory entry');
     assert(report.largestFreeRuns.every(run => parseInt(run.start, 16) >= 0x800 + hibe.devOffset + hibe.length));
-    assert.match(report.markerTool, /512-byte sectors/);
+    assert.equal(report.markerTool.layoutUnderstood, true);
+    assert.equal(report.markerTool.sectorSize, 2048);
 });
 
 test('a cleared slot or stale data after the last image is a hibernation area, not free space', () => {
