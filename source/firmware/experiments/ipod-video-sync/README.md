@@ -1,10 +1,10 @@
 # iPod Video music folder sync (experimental)
 
 Copy album folders into `Music` on the iPod's drive with File Explorer or Finder, eject, and the
-songs show in the stock Music menus. No iTunes, no app on the computer, and no RevisionOS core,
-extension loader or `/Revision` folder: a small, guarded change to Apple's firmware 1.3 for the
-iPod Video (5th generation, package 13) runs foldersync's `libsync` before Apple loads the
-music database.
+songs show in the stock Music menus, with their album art. No iTunes, no app on the computer, and
+no RevisionOS core, extension loader or `/Revision` folder: a small, guarded change to Apple's
+firmware 1.3 for the iPod Video (5th generation, package 13) runs foldersync's `libsync` before
+Apple loads the music database.
 
 **Status: running on one iPod.** The build `82bcfc6a…` has been on the owner's 5G since 2026-12-18,
 installed with the [hardware toolkit](../ipod-video-hardware/MACOS.md): About shows `1.3 GaryOS`,
@@ -26,6 +26,10 @@ When the music library loads (see [When it runs](#when-it-runs)):
   entries byte for byte, with their ids. Nothing is written when nothing changed. (libsync also
   merges Apple's `Play Counts` file as on the Classic; not tested on the Video.)
 - Keeps every track iTunes put in `iPod_Control\Music` exactly as it was.
+- Shows each album folder's cover in Now Playing and full size: a `cover.jpg` (or `folder`,
+  `front`, `albumart`, `album`) in the folder, else the picture in its first song's tags, else
+  another `.jpg` there, decoded and scaled on the iPod. Only new and changed albums are read, and
+  iTunes's art is kept. See [Album art](#album-art).
 - Writes `iTunesDB.new`, checks it, moves the old database to `iTunesDB.old`, then renames the new
   one into place. A replace cut short (`.new` and `.old`, no `iTunesDB`) is finished at the next
   load before anything else, and an `.old` alone is put back. Audio files are never changed,
@@ -48,7 +52,8 @@ When the music library loads (see [When it runs](#when-it-runs)):
   (read from FSInfo at mount, kept by every allocation) and the database's size and time are
   compared with what the last run saw, kept in `iPod_Control\iTunes\MusicFolderSync.check`
   (48 bytes, rewritten in place so that keeping it moves nothing). Any file a computer, a card
-  reader or the iPod writes moves a hint. If nothing moved, the start costs a few milliseconds.
+  reader or the iPod writes moves a hint. If nothing moved and the album art is up to date, the
+  start costs a few milliseconds.
   Apple's 1.3 does not keep the free-cluster count (it reads 0 and writes 0 to FSInfo), so the
   hints are the signal.
 - **Every eighth start lists `Music` anyway**, for changes that allocate nothing: a rename or a
@@ -62,8 +67,9 @@ When the music library loads (see [When it runs](#when-it-runs)):
 
 A sync that takes longer than 1.5 s draws "Updating Library" over the boot screen, at most four
 times a second: "Checking for new music" with the number of folders listed, "Adding songs" with
-a bar and *n of m* while tags are read, and "Saving library" with a bar while the database is
-written. The screen it found is put back at the end. It uses the firmware's own display server
+a bar and *n of m* while tags are read, "Saving library" with a bar while the database is
+written, and "Adding artwork" with a bar and *n of m* while covers are read. The screen it found is
+put back at the end. It uses the firmware's own display server
 (Apple's bind `0x164878`, update `0x16492c` and flush `0x1650f8` on layer 0, as its full update
 `0x169718` does) and this experiment's 5 × 9 font (`vsync_screen.h`). Nothing is drawn while
 the display is still presenting an earlier frame, or before the firmware has set up its display.
@@ -97,10 +103,10 @@ Playing as Apple's fonts draw them, and play when selected.
 | `0x1e8a94` | `bl 0x9ee70`, the About screen's version text (its only caller) | `bl vs_version_hook`: Apple's text, then exactly `1.3` becomes `1.3 GaryOS` (the marker experiment's M1a) |
 
 `build.mjs` checks the image hash and each word before changing anything, and asserts that only
-these six words of Apple's image change. The payload (99,216 bytes, then 15,976 bytes of zeroed
-`.bss`) goes at `0x736800`, the extended area iPod5.5Firm uses on real iPods (RAM Apple's code
-does not use, up to `0x7F8000`, below the 8 MB limit of the reset code); the firmware partition
-grows, as with iPod5.5Firm's extended patches.
+these six words of Apple's image change. The payload (150,816 bytes, then 22,944 bytes of zeroed
+`.bss`; 99,216 and 15,976 without album art) goes at `0x736800`, the extended area iPod5.5Firm
+uses on real iPods (RAM Apple's code does not use, up to `0x7F8000`, below the 8 MB limit of the
+reset code); the firmware partition grows, as with iPod5.5Firm's extended patches.
 
 The loader `0xb4a64` runs at start (from `0xa23fc`) and after USB (`blne` at `0x1ed2d0`); both
 reach the parse at `0xb4bd4` after the volume is mounted. Emulator trace: the boot load parses at
@@ -150,6 +156,71 @@ version `0x19`, `0x270`-byte track headers, sections 1 to 4 (the album list is i
 (zero hash58, as iTunes writes them for this iPod). Proven in the emulator with databases written
 by `host-sync` and by the iPod itself.
 
+## Album art
+
+**What 1.3 needs** (this experiment's disassembly of package 13; `fw13.h`):
+
+- `iPod_Control\Artwork\ArtworkDB`, which the loader loads with `0xa1ff0` (called at `0xb4b70`,
+  before the iTunesDB parse). Its parser (`0xafd5c`) wants the `mhfd` header's length to be the
+  file's size and its word at `+0xc` to be 0, and reads the images (`mhsd` type 1) and albums
+  (type 2).
+- An image (`mhii`) per song, naming the song by its dbid (`mhii + 0x14`, 64 bits). In it, a
+  thumbnail (`mhod` type 2 holding an `mhni`) per cover format: the format, the offset and size of
+  its pixels in an `.ithmb` file in the same folder, height and width, and the file's name
+  (`mhod` type 3, UTF-16, such as `:F1028_50.ithmb`).
+- Two formats (table at `0x1be630`): 1028, 100 × 100, shown in Now Playing, and 1029, 200 × 200,
+  the full-size view (Select twice in Now Playing). Both RGB565, little-endian, rows top down.
+- Has-artwork on the song (`mhit + 0xa4` = 1): the track parser (`0xd7888`) turns it into bit 6
+  of the track's flags (`+0x1c`), which every art lookup checks (`0x21bf84`). Song and image are
+  linked by the dbid alone; 1.3 reads neither `mhit + 0x7c` (artwork count) nor `mhit + 0x160`
+  (the image id later iPods use).
+
+This was proven first with an ArtworkDB and thumbnails written on the PC for a `host-sync`
+library: stock 1.3 and this build show them in Now Playing and full size; without has-artwork no
+art shows, and has-artwork without an ArtworkDB shows none and does no harm.
+
+**On the iPod** (`vart.c`), after the songs, with the music sync's scratch freed. No further word
+of Apple's code changes:
+
+- While libsync lists `Music`, each folder with songs is noted with its possible covers. Its
+  cover is the first of: an image named `cover`, `folder`, `front`, `albumart` or `album` (`.jpg`
+  or `.jpeg`, any case); the picture in its first song's tags (ID3v2 `APIC`, `PIC` in v2.2, the
+  front cover first; MP4 `covr`); another `.jpg` in the folder, not one whose name has the word
+  back, rear, cd, disc, disk, inlay, inside, tray, booklet, label or scan (`small` and `thumb`
+  last, `._` files ignored). A cover that cannot be decoded gives way to the next one.
+- foldersync's `rbjpeg.c` decodes baseline JPEG (up to 8 MB) scaled to 200 × 200, through
+  foldersync's blue-noise dither (`dither565.c`) to RGB565; the 100 × 100 is its 2 × 2 average.
+  Both go into a slot of the sync's own files, `F1028_50.ithmb` and `F1029_50.ithmb` (iTunes
+  numbers its files from 1): one slot of 100 KB per album, shared by its songs.
+- Only new and changed albums are read. An album's signature is the name, size and time of its
+  possible covers; each of its images carries it, with the album's key (from its folder), in 24
+  bytes after Apple's `0x98`-byte header (the parser skips header bytes it does not use), so the
+  ArtworkDB on the drive says which slot holds which cover. An album without a cover, or whose
+  cover could not be read, is not read again until its signature changes. New thumbnails go only
+  into slots the ArtworkDB in place does not use, so a cover that shows is never overwritten.
+- The new ArtworkDB is streamed from the one in place: iTunes's images, the header's fields and
+  the other sets are copied byte for byte, followed by an image of 512 bytes for each song from
+  `Music` with a cover. It is written as `ArtworkDB.new`, read back and checked as Apple's parser
+  reads it, and renamed into place like the iTunesDB (`ArtworkDB` to `.old`, `.new` to
+  `ArtworkDB`, `.old` removed). A replace cut short is finished at the next load before anything
+  else, and an `.old` alone is put back. A run that fails or is cut off before the replace leaves
+  the art as it was.
+- The iTunesDB is not changed for art. `iPod_Control\Artwork\MusicFolderSync.art` keeps the
+  dbids of the songs given a cover; at every load, while Apple parses, the location hook (which
+  sees every track) sets has-artwork on them, and the list is freed once it has seen them all.
+  iTunes's songs keep their own has-artwork.
+- When the art changed, the hook has Apple load the new ArtworkDB (`0xa1ff0`) before the parse:
+  the loader had read the old one.
+- `MusicFolderSync.art` also notes the ArtworkDB's and iTunesDB's sizes and times and every
+  album's signature. When they match and the start check finds nothing moved, the art costs a
+  few milliseconds; when they do not (after an iTunes sync, say), that load lists `Music` and
+  brings the art up to date.
+
+Art is per album folder: every song in it shows the folder's cover, and pictures in the tags of
+its other songs are not read. (Apple's Albums menu groups songs by their album tag, not by
+folder.) The art reads and writes through Apple's file layer like the rest of the sync, so
+nothing in it counts sectors; it has been run on the 512-byte drive only.
+
 ## Memory and stack
 
 At the hook the emulator's 32 MB iPod has 20 MiB of free heap. The sync gets up to 16 MiB of
@@ -191,6 +262,18 @@ three deep; each further level of folders adds libsync's 88-byte `scan` frame, s
 under 7 KB), and Nucleus' fill pattern shows 117 KB untouched below everything the boot used on
 that stack. The largest frames are libsync's `make_track` (1,304 bytes) and `st_emit` (1,064).
 
+**Album art.** The art step takes its own scratch by the same rule once the music sync's is free.
+A first run over 5,000 songs in 500 albums peaked at 479.6 KiB of it; a cover is read whole into
+it, so covers up to 8 MB fit. The albums noted during the listing take 16 KB blocks of Apple's
+heap (65,600 bytes for 500 albums) until the step ends, and the list of songs with art (8 bytes a
+song) is held from the start of the load until Apple's parse has seen them all. Apple's own
+ArtworkDB library takes about 145 bytes of its heap per image for as long as the library is in use:
+708.9 KiB at 5,000 songs (about 2.8 MiB at 20,000, extrapolated), as for an iTunes-synced library
+with one image a song. Statically (the compiler's frame sizes along the deepest call chain), the
+art step's own frames reach 2,864 bytes below the hook (`art_sync` 1,488 bytes, the decoder's row
+output 640), and it calls Apple's file layer at most 2,824 bytes down, against 2,680 for the music
+sync's deepest file read.
+
 ## Start-up time and the ceiling
 
 Apple's own library load follows the sync at every start and after every disk-mode session, and on
@@ -222,7 +305,8 @@ past roughly 22,000 tracks with the varied names an update would not fit. Apple'
 later: its parse of these short tags uses about 476 bytes a track and leaves 10.9 MiB of the
 20 MiB after 20,000 tracks. (What is free once the menus show, 2.9 to 3.3 MiB, is the same for any
 library: the firmware takes the rest for itself.) Long before either, the start-up wait above is
-what a large library costs every start and every eject.
+what a large library costs every start and every eject. Album art adds Apple's load of the
+ArtworkDB to each of them: 0.23 s for 5,000 songs with art (see [Emulator results](#emulator-results)).
 
 ## Build and test
 
@@ -237,7 +321,7 @@ gives a different, untested build (`178bc0da…`).
 
 ```powershell
 $exp = '.\source\firmware\experiments\ipod-video-sync'
-node --test "$exp\build.test.mjs" "$exp\stream.test.mjs"
+node --test "$exp\build.test.mjs" "$exp\stream.test.mjs" "$exp\art.test.mjs"
 clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-but-set-global `
   "$exp\vsync_util.test.c" .\source\firmware\extensions\foldersync\libsync.c -o C:\Private\vsync-util-test.exe
 C:\Private\vsync-util-test.exe
@@ -251,15 +335,23 @@ clang -std=gnu11 -O2 "$exp\host\host_stream.c" -o C:\Private\host-stream.exe
 node "$exp\make-samples.mjs" C:\Private\lib\Music
 C:\Private\host-sync.exe C:\Private\lib --seed
 C:\Private\host-stream.exe C:\Private\lib --engine stream --mem 16777216
+
+# The same with the album art step (vart.c)
+$fsx = '.\source\firmware\extensions\foldersync'
+clang -std=gnu11 -O2 "$exp\host\host_art.c" "$exp\vart.c" "$fsx\rbjpeg.c" "$fsx\dither565.c" -o C:\Private\host-art.exe
+node "$exp\make-samples.mjs" C:\Private\art\Music --batch art
+C:\Private\host-art.exe C:\Private\art --seed --load
 ```
 
 `make-samples.mjs` writes small generic tagged files (`--batch 2` the second set, `--batch unicode`
-names in accented Latin, Cyrillic and Japanese, `--large N [--from K] [--varied]` N one-frame MP3s
-in 10-track albums, with uniform or varied names). For the emulator, install the OSOS on a copy of
-a virtual drive with
-`../ipod-video-marker/virtual-disk.mjs`, copy the samples with `ipod-boot put-files`, boot with
+names in accented Latin, Cyrillic and Japanese, `--batch art` albums with each kind of cover the
+sync reads, `--large N [--from K] [--varied] [--art]` N one-frame MP3s in 10-track albums, with
+uniform or varied names, and with `--art` a `cover.jpg` in even albums and a picture in the songs'
+tags in odd ones). The covers are abstract pictures drawn by `sample-covers.mjs` and encoded as
+baseline JPEG without dependencies. For the emulator, install the OSOS on a copy of a virtual drive
+with `../ipod-video-marker/virtual-disk.mjs`, copy the samples with `ipod-boot put-files`, boot with
 `trace --osos-from-disk --disk-writable --boot-osos ...` and dump `vs_diag` (its address is in the
-build's `report.json`) with `--dump=ADDR:0x200`. `ipod-boot put-files` does not move FSInfo's
+build's `report.json`) with `--dump=ADDR:0x268`. `ipod-boot put-files` does not move FSInfo's
 next-free hint as a computer does; move it by one to make a start notice copied files.
 
 ## Emulator results
@@ -297,6 +389,46 @@ and in memory: an all-ASCII library of six MP3s stopped at its sixth song, and a
 song that stalled every time played once its folder's name was one character longer. Playback is
 therefore checked with songs selected one at a time. AAC and Apple Lossless playback need a
 hardware test.
+
+**Album art**, first with the `art` batch (7 album folders, 10 songs), on the first boot:
+
+| Album folder | Its cover | Shown in Now Playing and full size |
+|---|---|---|
+| First Canvas | `cover.jpg` | yes |
+| Second Canvas | `Second Canvas.jpg`, 400 × 400, its only image | yes |
+| Tiles | ID3v2.3 `APIC` in both songs (a 4:4:4 JPEG) | yes |
+| Spectrum | MP4 `covr` in its first song, an `.m4a` | yes, with its second song, an MP3 without a picture |
+| Outline | `Folder.JPG`, beside a `back.jpg` | `Folder.JPG` |
+| Layers | a progressive `cover.jpg`, and ID3v2.4 `APIC` in its song | the `APIC` (the progressive JPEG is passed over) |
+| Blank Wall | none | no art |
+
+The six covers took 1.4 s and at most 243 KiB of scratch, and the thumbnails the iPod wrote are
+byte-identical to the host build's. Then:
+
+| Boot | Drive | Result |
+|---|---|---|
+| 2 | another album folder copied | only its cover read (306 ms); Apple's reload 5.8 ms |
+| 1 | `ArtworkDB.new` and a damaged `.old`, no `ArtworkDB` (a replace cut short) | replace finished, `.old` removed, the art loaded and shown |
+| 1 | an iTunes song with iTunes's art (its image, `F1028_1.ithmb`, `F1029_1.ithmb`) beside the `Music` folders | its image copied byte for byte, its files untouched; its cover shown, and ours |
+| 2 | nothing changed | art up to date in 3.8 ms, nothing written |
+| 1 | album folders named in accented Latin, Cyrillic and Japanese | their covers shown |
+
+At 5,000 songs in 500 albums (`--large 5000 --varied --art`: 300 × 300 covers, half of them
+`cover.jpg` and half in the songs' tags):
+
+- **First sync:** 156.8 s, of which album art 138.0 s: 500 covers, about 0.28 s each, with
+  "Adding artwork" and *n of m* on screen. Profiled, rbjpeg's row output and scaler take more than
+  half of it, Apple's file calls under a tenth. The ArtworkDB is 2,560,944 bytes and the
+  thumbnails 50 MB.
+- **Next start** (the first wrote, so `Music` is listed): 2.18 s; the art is found up to date in
+  16.3 ms.
+- **Every start:** Apple's load of the ArtworkDB takes 231 ms, as on stock 1.3 for a library with
+  art. An ordinary start (nothing changed) reaches the main menu 53 ms later than the build
+  without the art step on the same drive (6.80 s against 6.75 s): reading the list of songs with
+  art, and marking them.
+
+At 20,000 songs (not measured, extrapolated): a first sync would read 2,000 covers for about
+9 minutes at this rate; the ArtworkDB would be about 10 MB, and Apple's load about 0.9 s.
 
 ## Sector size: 512 bytes on a 5G, 2048 on a 5.5G
 
@@ -346,7 +478,19 @@ not measured) for a 5.5G, and both mean 512-byte sectors.
   heap, or sort strings read from the drive instead of kept in RAM, would raise the limit.
 - At 20,000 tracks the new database is not reread record by record (it does not fit); a checksum
   taken while writing and checked by `verify_stream()` would cover that at any size.
-- Album art (the ArtworkDB), playlists from `.m3u`, FLAC, and TV episodes.
+- Playlists from `.m3u`, FLAC, and TV episodes.
+- Album art:
+  - progressive JPEG and PNG covers are passed over (the next possible cover is used, else none),
+    and art is per album folder, not per song;
+  - a first run cut off before its end keeps none of the covers it read, and the next start reads
+    them all again; committing every few dozen covers would keep that progress. A decoder path
+    made for 200 × 200 output could shorten the 0.28 s a cover;
+  - after an iTunes sync every cover would be read again, as iTunes writes the ArtworkDB from
+    its own library; not tried with iTunes itself;
+  - past about 6,000 albums: the sync's thumbnail files grow 80 KB and 20 KB an album, and
+    Apple's own thumbnail writer (`0x88094`) keeps such a file under 500 MB, so whether 1.3
+    reads larger ones is unknown;
+  - the 2048-byte drive, and the speed on an iPod.
 - A 5.5G: the same OS code, but this recipe accepts only package 13 (the 5.5G runs package 25),
   and the 2048-byte drive is checked in the emulator only.
 - The date added comes from the drive's file times (no clock call yet).

@@ -295,6 +295,13 @@ static void test_screen(void)
     assert(!strcmp(n, "0"));
     assert(vs_text_width("Updating Library", 3) <= VS_W);
     assert(vs_text_width("Checking for new music", 2) <= VS_W);
+    {
+        /* every phase is in the font (vs_text leaves a gap where it has no glyph) */
+        static const char *const phases[] = { "Updating Library", "Checking for new music", "Adding songs",
+                                               "Saving library", "Adding artwork", "folders", "of" };
+        for (size_t k = 0; k < sizeof phases / sizeof phases[0]; k++)
+            for (const char *c = phases[k]; *c; c++) assert(strchr(vs_chars, *c));
+    }
     if (getenv("VSYNC_SCREEN_PPM")) {                /* a look at it: VSYNC_SCREEN_PPM=out.ppm */
         FILE *f = fopen(getenv("VSYNC_SCREEN_PPM"), "wb");
         fprintf(f, "P6 %d %d 255\n", VS_W, VS_H);

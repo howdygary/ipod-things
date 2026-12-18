@@ -12,12 +12,15 @@
  *   0x27a2b0  first word of the FAT path resolver -> b vs_resolve_hook
  *   0x1ed2d0  blne 0xb4a64 (reload after disk mode) -> vs_usb_hook: noted, then the loader
  *   0x1e8a94  bl 0x9ee70 (About version text) -> vs_version_hook: "1.3 GaryOS"
+ * After the songs, vart.c brings the album art up to date (ArtworkDB and thumbnails), and the
+ * location hook marks the songs it gave art as having art while Apple parses.
  * No RevisionOS core, extension or folder is needed. */
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #include "fw13.h"
+#include "vart.h"
 #include "vsync_screen.h"
 #include "vsync_seed.h"
 #include "vsync_util.h"
@@ -60,10 +63,22 @@ struct vs_diag {
     uint32_t disp_server, disp_bound, disp_valid, disp_fb[3];   /* the display at the start of a run */
     uint32_t screens;                    /* progress frames shown by the last run */
     uint32_t mem_base;                   /* the last run's scratch memory (memsz bytes) */
+    /* the album art (vart.c) of the last run */
+    int32_t art_rc;                      /* 0 ran, 1 not run (no listing), 2 no memory, -1 failed */
+    uint32_t art_usec, art_memsz;
+    int32_t art_load;                    /* art_load(): 1 current, 0 none or stale (a listing is due) */
+    int32_t art_recover;                 /* art_recover() at this load */
+    uint32_t art_flags;                  /* songs with art in the list loaded for Apple's parse */
+    uint32_t art_marked;                 /* tracks the location hook marked while Apple parsed */
+    uint32_t art_reloads;                /* ArtworkDB loads asked of Apple after a change */
+    uint32_t art_heap_before, art_heap_after;   /* Apple's free heap around the last of them */
+    uint32_t art_reload_usec;            /* and its time: what Apple's load of this ArtworkDB costs at every start */
+    struct art_result art;
 };
 enum { VS_T_SYNC = 0, VS_T_VOLUME = 1, VS_T_LISTING = 2 };
 struct vs_diag vs_diag = { 0x47445356u, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, { 0 }, 0, 0, { 0 }, { 0 },
-                           0, 0, 0, 0, 0, 0, { 0 }, 0, 0, 0, 0, 0, 0, { 0 }, { 0 }, 0, 0, 0, 0, { 0 }, 0, 0 };
+                           0, 0, 0, 0, 0, 0, { 0 }, 0, 0, 0, 0, 0, 0, { 0 }, { 0 }, 0, 0, 0, 0, { 0 }, 0, 0,
+                           1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 } };
 enum { E_OPEN, E_OPEN_RW, E_CREATE, E_WRITE, E_DELETE, E_RENAME, E_FIND, E_MKDIR };
 
 static char *vs_strcpy(char *d, const char *s)
@@ -625,6 +640,39 @@ int ls_rename(const char *from, const char *to)
     return rc ? -1 : 0;
 }
 
+/* ---- vart.c's port ---- */
+void *art_malloc(uint32_t n) { return fw_malloc(n); }
+void art_free(void *p) { fw_free(p); }
+
+/* An existing file opened to write in place (the thumbnails' slots), its size known for seeks. */
+int art_open_rw(const char *path)
+{
+    uint32_t size;
+    int i = fd_take(path), dir = 0, rc;
+    struct vs_file *f;
+    if (i < 0) return -1;
+    f = &fds[i];
+    if (vs_stat((const char *)f->rec + 4, &size, NULL, &dir) != 0 || dir) return -1;
+    if ((rc = fw_file_open_rw(f->rec, f->fh, 0x8000, FW_TYPE_DATA))) { vs_diag.err[E_OPEN_RW] = rc; return -1; }
+    f->used = f->write = 1;
+    f->size = (long)size;
+    return i;
+}
+
+int art_stat(const char *path, uint32_t *size, uint32_t *mtime)
+{
+    char p[0x104];
+    int dir = 0;
+    return vs_ospath(p, path, sizeof p) && vs_stat(p, size, mtime, &dir) == 0 && !dir ? 0 : -1;
+}
+
+int art_mkdir(const char *path)
+{
+    char p[0x104];
+    if (!vs_ospath(p, path, sizeof p)) return -1;
+    return vol_call(FW_VOL_MKDIR, p, NULL) ? -1 : 0;
+}
+
 static void vs_folder_listed(void);
 struct vs_dent { char *name; uint32_t size, mtime; int dir; };
 struct vs_dir { struct vs_dent *e; int n, cap, i; };
@@ -841,6 +889,12 @@ static void vs_write_tick(uint32_t done, uint32_t total)
     vs_progress("Saving library", done, total, 0);
 }
 
+/* vart.c, before each cover it reads. */
+void art_progress(uint32_t done, uint32_t total)
+{
+    vs_progress("Adding artwork", done, total, 0);
+}
+
 void ls_status(const char *msg)
 {
     size_t i;
@@ -1035,7 +1089,27 @@ static void vs_check_save(void)
     vs_diag.check_saved++;
 }
 
-static void vs_sync_run(int usb)
+/* The album art step, after the songs: its own scratch (the music sync's is free again), while
+ * the folder cache still makes opening files in album folders cheap. */
+static void vs_art_run(int db_changed)
+{
+    uint32_t t0 = FW_USEC, memsz = 0, heap = vs_diag.heap_free;
+    void *mem = vs_scratch(&memsz);
+    int i;
+    vs_diag.heap_free = heap;                       /* the music sync's figure stays */
+    if (!mem) {
+        vs_diag.art_rc = 2;
+        return;
+    }
+    vs_diag.art_rc = art_sync("", db_changed, mem, memsz, &vs_diag.art) < 0 ? -1 : 0;
+    for (i = 0; i < VS_NFD; i++)
+        if (fds[i].used) ls_close(i);
+    fw_free(mem);
+    vs_diag.art_memsz = memsz;
+    vs_diag.art_usec = FW_USEC - t0;
+}
+
+static void vs_sync_run(int usb, int art_current)
 {
     static struct ls_opts o;
     static struct ls_result r;
@@ -1080,7 +1154,7 @@ static void vs_sync_run(int usb)
         vs_fs_stats(&now);
         vs_diag.fs_free = now.fs_free;
         if (now.fs_free == vs_last.fs_free && now.fs_hint0 == vs_last.fs_hint0 && now.fs_hint1 == vs_last.fs_hint1 &&
-            size == vs_last.db_size && mtime == vs_last.db_mtime && vs_last.boots + 1 < VS_LIST_EVERY) {
+            size == vs_last.db_size && mtime == vs_last.db_mtime && vs_last.boots + 1 < VS_LIST_EVERY && art_current) {
             /* nothing allocated since: count the boot (in place, so the volume stays as it is) */
             now.boots = vs_last.boots + 1;
             now.sum = vs_check_sum(&now);
@@ -1113,13 +1187,17 @@ static void vs_sync_run(int usb)
             o.seed[i] = (uint8_t)((salt + (uint32_t)k * 0x9e3779b9u) >> (8 * (i & 3))) ^ (uint8_t)(i * 0x3d + 0x11);
         vs_fp.h = 0xcbf29ce484222325ull;
         vs_fp.n = 0;
+        art_begin();                                /* the album folders, as the listing meets them */
+        o.album_cb = art_album;
         rc = ls_sync_stream(&o, mem, memsz, &r);
         for (i = 0; i < VS_NFD; i++)
             if (fds[i].used) ls_close(i);
         if (rc >= 0 || !vs_has(r.msg, "duplicate dbid")) break;
     }
-    vs_dc_end();
     fw_free(mem);
+    if (rc >= 0) vs_art_run(r.wrote);
+    art_end();
+    vs_dc_end();
     if (rc >= 0) vs_check_save();
     vs_progress_end();
     vs_diag.rc = rc < 0 ? -1 : 0;
@@ -1183,6 +1261,12 @@ int vs_loc_db_hook(uint8_t *track, const char *s, int n)
     int m = vs_loc_len(s, n), rc = fw_track_set_location(track, s, m), k, slash;
     uint8_t *loc;
     struct vs_lp *p;
+    /* a song the art step gave a cover: what Apple's parser makes of has-artwork (mhit + 0xa4);
+     * the list is needed only until every song on it has been seen */
+    if (track && art_flagged(track + FW_TRACK_DBID)) {
+        *(uint32_t *)(void *)(track + FW_TRACK_FLAGS) |= FW_TRACK_HAS_ART;
+        if (++vs_diag.art_marked == vs_diag.art_flags) art_unload();
+    }
     if (rc || !track || !s || track[FW_TRACK_FLAG] != 1 || !vs_loc_needs_record(s, m)) return rc;
     loc = track + FW_TRACK_LOC;
     if (vs_record(loc)) return rc;
@@ -1237,20 +1321,48 @@ int vs_loc_path_hook(const uint8_t *loc, uint32_t *rec)
 /* Set by vs_usb_hook when the loader reloads the library after disk mode; taken by the next run. */
 volatile uint32_t vs_after_usb;
 
-void vs_before_parse(void)
+/* Apple loaded the ArtworkDB before the sync ran (0xa1ff0 from 0xb4b70): after a change, it loads
+ * the new one. The one in use is cleared first, so a load that fails leaves none in use (the
+ * state without an ArtworkDB) rather than the one 0xa1ff0 deletes. */
+static void vs_art_reload(uint8_t *lib)
 {
-    int usb = vs_after_usb != 0;
+    uint32_t t0;
+    if (!lib) return;
+    vs_diag.art_heap_before = fw_heap_free();
+    *(uint32_t *)(void *)(lib + FW_LIB_ART) = 0;
+    t0 = FW_USEC;
+    fw_art_load(lib);
+    vs_diag.art_reload_usec = FW_USEC - t0;
+    vs_diag.art_heap_after = fw_heap_free();
+    vs_diag.art_reloads++;
+}
+
+/* lib: the music library object (the loader's r4). */
+void vs_before_parse(uint8_t *lib)
+{
+    int usb = vs_after_usb != 0, current;
     vs_after_usb = 0;
     vs_path_new_library();
-    vs_sync_run(usb);
+    vs_diag.art_rc = 1;
+    vs_diag.art_marked = 0;
+    memset(&vs_diag.art, 0, sizeof vs_diag.art);
+    vs_diag.art_recover = art_recover("");      /* an ArtworkDB replace cut short, before all else */
+    current = art_load("");                     /* the songs with art, and whether that is current */
+    vs_sync_run(usb, current);
+    if (vs_diag.art_rc == 0) current = art_load("");
+    vs_diag.art_load = current;
+    vs_diag.art_flags = (uint32_t)art_flag_count();
+    if (vs_diag.art_recover > 0 || (vs_diag.art_rc == 0 && (vs_diag.art.wrote || vs_diag.art.recovered > 0)))
+        vs_art_reload(lib);
 }
 
 /* The loader's bl to the iTunesDB parse comes here: run the sync, then the parse with the
- * loader's registers and stack arguments unchanged. */
+ * loader's registers and stack arguments unchanged. r4 is the loader's music library object. */
 __attribute__((naked)) void vs_parse_hook(void)
 {
     __asm__ volatile(
         "push {r0, r1, r2, r3, r4, lr}\n"
+        "mov r0, r4\n"
         "bl vs_before_parse\n"
         "pop {r0, r1, r2, r3, r4, lr}\n"
         "b fw_parse_music_db\n");
