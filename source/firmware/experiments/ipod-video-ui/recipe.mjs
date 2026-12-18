@@ -4,6 +4,7 @@
 // ../ipod-video-sync builds GaryOS; with --ui it links these into the same payload.
 //   split      the iPod classic's main menu: list beside a preview of the highlighted row, Settings switch
 //   coverflow  Cover Flow: Music > Cover Flow, hold Select in Albums, the flip card
+//   games      GaryOS's games (../ipod-video-games): 2048 at the end of Extras > Games
 // Firmware addresses: iPod5.5Firm (GPL-2.0-or-later; see NOTICE and fw13ui.h), whose 1.3 image is this
 // package-13 OSOS plus 1,536 zero bytes, and this experiment's own disassembly.
 import * as fs from 'node:fs';
@@ -11,11 +12,12 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { uiLayout } from './layout.mjs';
 import { menusLayout } from './menus.mjs';
+import { gamesGenerated, gamesSourceNames, gamesSources } from '../ipod-video-games/recipe.mjs';
 
 export const folder = path.dirname(fileURLToPath(import.meta.url));
-export const features = Object.freeze(['split', 'coverflow']);
+export const features = Object.freeze(['split', 'coverflow', 'games']);
 
-/** --ui none|all|split,coverflow → the features, in a fixed order. */
+/** --ui none|all|split,coverflow,games → the features, in a fixed order. */
 export function parseFeatures(value = 'none') {
     if (value === 'none') return [];
     if (value === 'all') return [...features];
@@ -29,7 +31,8 @@ export const fw13ui = Object.freeze({
     // the hooked functions' originals
     fw_list_event: 0x23b704, fw_ui_event: 0x1d81cc, fw_display_damage: 0x17ef98, fw_menu_activate: 0x23ca4c,
     fw_label_draw: 0x244924, fw_status_event: 0x1d93c4, fw_notify: 0x21f37c, fw_settings_get: 0x190b00,
-    fw_settings_set: 0x1919d8, fw_lookup_continue: 0x21f258,
+    fw_settings_set: 0x1919d8, fw_lookup_continue: 0x21f258, fw_games_lookup: 0x12e138, fw_games_row: 0x12e8b4,
+    fw_games_busy: 0x12d890,
     // the display
     fw_display_server: 0x1647c0, fw_display_bind: 0x164878, fw_display_flush: 0x1650f8,
     fw_display_lock: 0x0c9a84, fw_display_unlock: 0x0c9b58,
@@ -66,14 +69,15 @@ export const fw13ui = Object.freeze({
     // Cover Flow's album table: a string pool's lock and unlock, which its string view (fw_pool_text) wants
     // (this experiment's disassembly of 0x9efe0 -> 0x10a650, 0xa71d8 and 0xb9ef4: pool + 0x24 counts them)
     fw_pool_lock: 0x0a71d8, fw_pool_unlock: 0x0b9ef4,
+    fw_task_sleep: 0x11c9fc,
 });
 
 /** Guarded words, by feature (a shared word is changed once if either feature is built). */
 export const uiSites = Object.freeze([
     // Cover Flow (iPod5.5Firm cover-flow 0.6.8, real 5.5G)
-    { at: 0x6772c0, kind: 'word', word: 0x0023b704, hook: 'ui_hook_list_event', features: ['coverflow'] },
-    { at: 0x6701f0, kind: 'word', word: 0x001d81cc, hook: 'ui_hook_ui_event', features: ['coverflow'] },
-    { at: 0x17ef8c, kind: 'word', word: 0x0017ef98, hook: 'ui_hook_damage', features: ['coverflow', 'split'] },
+    { at: 0x6772c0, kind: 'word', word: 0x0023b704, hook: 'ui_hook_list_event', features: ['coverflow', 'games'] },
+    { at: 0x6701f0, kind: 'word', word: 0x001d81cc, hook: 'ui_hook_ui_event', features: ['coverflow', 'games'] },
+    { at: 0x17ef8c, kind: 'word', word: 0x0017ef98, hook: 'ui_hook_damage', features: ['coverflow', 'split', 'games'] },
     // Music > Cover Flow (menu-list activate; album-artists)
     { at: 0x6776f8, kind: 'word', word: 0x0023ca4c, hook: 'ui_hook_menu_activate', features: ['coverflow', 'split'] },
     // the general lookup's first instruction: labels and the pane's texts (split-clock, real iPod)
@@ -87,6 +91,12 @@ export const uiSites = Object.freeze([
     // Settings > Split Menu (album-artists, dark-mode)
     { at: 0x66c94c, kind: 'word', word: 0x00190b00, hook: 'ui_hook_settings_get', features: ['split'] },
     { at: 0x66c950, kind: 'word', word: 0x001919d8, hook: 'ui_hook_settings_set', features: ['split'] },
+    // Extras > Games: the Games screen's provider, its lookup ('VMax', the row count) and row data (titles)
+    { at: 0x666544, kind: 'word', word: 0x0012e138, hook: 'ui_hook_games_lookup', features: ['games'] },
+    { at: 0x66655c, kind: 'word', word: 0x0012e8b4, hook: 'ui_hook_games_row', features: ['games'] },
+    // the script's binding of "a built-in game runs" (0x12d890): while 2048 shows, Now Playing does not
+    // open by itself after 10 s without input, as during Brick (iPod5.5Firm re/now-playing-open.md)
+    { at: 0x4fd670, kind: 'word', word: 0x0012d890, hook: 'ui_hook_games_busy', features: ['games'] },
 ].map(Object.freeze));
 
 /** Sources by feature; -O2 where a loop draws pixels, -Oz elsewhere. Planned files not written yet are left
@@ -95,6 +105,7 @@ export const modules = Object.freeze({
     common: [['uihooks.c', '-Oz'], ['uiweak.c', '-Oz'], ['uiart.c', '-O2'], ['uientry.c', '-Oz']],
     coverflow: [['coverflow.c', '-O2'], ['cfdraw.c', '-O2'], ['cfcard.c', '-O2'], ['coverflow_card.c', '-O2']],
     split: [['splitpane.c', '-Oz'], ['panedraw.c', '-O2'], ['pane_music.c', '-O2'], ['titlebar.c', '-O2']],
+    games: gamesSources.map(([file, opt]) => [`../ipod-video-games/${file}`, opt]),
 });
 
 /**
@@ -113,18 +124,21 @@ export function uiModule({ featureList, input }) {
     const layout = uiLayout({ input, featureList });
     const menus = menusLayout({ input, featureList });
     const generated = [layout.source, menus.source].filter(Boolean).join('\n');
+    const games = featureList.includes('games') ? gamesGenerated() : [];   // checks the pinned Rockbox files
     return {
         features: featureList,
         sources,
         includes: [folder],
         symbols: fw13ui,
         sites: [...sites, ...layout.sites, ...menus.sites],
-        generated: generated ? [{ name: 'ui_layout.c', text: generated }] : [],
+        generated: [...(generated ? [{ name: 'ui_layout.c', text: generated }] : []), ...games],
         keep: ['.rodata.ui_layout*', '.data.ui_layout*'],
     };
 }
 
-/** SHA-256 manifest entries of this folder's firmware sources (for build reports). */
-export function uiSourceNames() {
-    return fs.readdirSync(folder).filter(name => /\.[ch]$/.test(name) && !/\.test\.c$/.test(name)).sort();
+/** The firmware sources of the build's features for its report, relative to the experiments folder: this
+ *  folder's, and with games those of ../ipod-video-games and its pinned Rockbox files. */
+export function uiSourceNames(featureList = []) {
+    const own = fs.readdirSync(folder).filter(name => /\.[ch]$/.test(name) && !/\.test\.c$/.test(name)).sort();
+    return [...own.map(name => `ipod-video-ui/${name}`), ...(featureList.includes('games') ? gamesSourceNames() : [])];
 }

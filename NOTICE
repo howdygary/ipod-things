@@ -27,7 +27,8 @@ Upstream projects and attribution:
   (Conifer Software, David Bryant; BSD-3-Clause / GPL-2.0-or-later), Crossfeed
   (Thom Johansen, Bertrik Sikken, Michael Sevakis), Channels (Thom Johansen,
   Michael Sevakis), Compressor (Jeffrey Goode), 2048 (Franklin Wei, Linus
-  Nielsen Feltzing), and Dice (Brandon Low). GPL-2.0-or-later.
+  Nielsen Feltzing; also the rules and tiles of the experimental Video 2048),
+  and Dice (Brandon Low). GPL-2.0-or-later.
 - x17 (https://github.com/manz/x17) by Emmanuel Peralta: SM1 MeCCA assembler
   and instruction reference used by the Codec library. MIT License.
 - Native codec playback architecture by morgenman (RepriseOS PR #110).
@@ -49,7 +50,11 @@ Upstream projects and attribution:
   Flow), the user-interface research (display, events, views, menus, the
   library in RAM, the play list) and code adapted from its cover-flow 0.6.8,
   split-clock 1.5, split-shade, dark-mode and album-artists patches and its
-  patcher's Menu insertion. GPL-2.0-or-later; adaptation GPL-3.0-only.
+  patcher's Menu insertion; at commit 5b6126eabb09681fcbdc14ae1a4fa97da185882e,
+  the Games screen, Cover Flow display and key handling, and Now Playing timer
+  research (re/games.md, re/cover-flow.md, re/playlist-folders.md,
+  re/now-playing-open.md) for the experimental Video 2048. GPL-2.0-or-later;
+  adaptation GPL-3.0-only.
 - RockWheel (https://github.com/ssarkisy/RockWheel) by ssarkisy: its measured
   model of the iPod classic's Cover Flow (geometry, motion, the album card),
   used as the design reference for the experimental Video UI's Cover Flow; no
@@ -59,8 +64,8 @@ Upstream projects and attribution:
   the experimental Video UI; no code copied.
 - ipod-emulator (https://github.com/siggifly/ipod-emulator), commit
   561457307a90622fa24224b55b8325ec5450382c: used, not included, to test the
-  experimental Video markers, music folder sync and UI. emulator-windows.patch is
-  a small Windows build fix to its source. GPL-3.0.
+  experimental Video markers, music folder sync, UI and 2048.
+  emulator-windows.patch is a small Windows build fix to its source. GPL-3.0.
 - Cupertino Icons / Framework7 Icons (https://github.com/flutter/packages) by
   Vladimir Kharlampidi: Settings and Appearance menu glyphs. MIT License
   (see LICENSE.cupertino-icons).

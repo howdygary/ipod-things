@@ -26,7 +26,7 @@ void *ui_hook_lookup(void *start, unsigned type, int id)
 int ui_hook_list_event(int *list, int *ev, void *a3, int a4)
 {
     int ret;
-    if (cf_try_list_event(list, ev, a3, a4, &ret))
+    if (games_try_list_event(list, ev, a3, a4, &ret) || cf_try_list_event(list, ev, a3, a4, &ret))
         return ret;
     return fw_list_event(list, ev, a3, a4);
 }
@@ -34,7 +34,7 @@ int ui_hook_list_event(int *list, int *ev, void *a3, int a4)
 int ui_hook_ui_event(void *ui, int *ev)
 {
     int ret;
-    if (cf_try_ui_event(ui, ev, &ret))
+    if (games_try_ui_event(ui, ev, &ret) || cf_try_ui_event(ui, ev, &ret))
         return ret;
     return fw_ui_event(ui, ev);
 }
@@ -42,8 +42,8 @@ int ui_hook_ui_event(void *ui, int *ev)
 int ui_hook_damage(void *unused, fw_rect *r, int zero)
 {
     int ret;
-    if (cf_try_damage(unused, r, zero, &ret) || title_try_damage(unused, r, zero, &ret)
-        || split_try_damage(unused, r, zero, &ret))
+    if (games_try_damage(unused, r, zero, &ret) || cf_try_damage(unused, r, zero, &ret)
+        || title_try_damage(unused, r, zero, &ret) || split_try_damage(unused, r, zero, &ret))
         return ret;
     return fw_display_damage(unused, r, zero);
 }
@@ -98,4 +98,28 @@ int ui_hook_settings_set(void *self, unsigned op, unsigned key, void *value)
     if (entry_try_settings_set(self, op, key, value, &ret))
         return ret;
     return fw_settings_set(self, op, key, value);
+}
+
+/* The Games screen's provider (vtable words 0x666544 and 0x66655c): GaryOS's games add rows. */
+int ui_hook_games_lookup(void *provider, unsigned tag, unsigned id, void *out)
+{
+    int ret = fw_games_lookup(provider, tag, id, out);
+    games_after_lookup(provider, tag, id, out, ret);
+    return ret;
+}
+
+/* The script's binding of 0x12d890 (word 0x4fd670), "a built-in game runs": also while a game of GaryOS
+ * shows, so the script treats it as it treats Brick (no Now Playing after 10 s without input). The UI
+ * handler calls 0x12d890 directly and is not affected. */
+int ui_hook_games_busy(void *provider)
+{
+    return games_busy() || fw_games_busy(provider);
+}
+
+int ui_hook_games_row(void *provider, void *a1, unsigned element, int row, const char **out)
+{
+    int ret;
+    if (games_try_row(provider, a1, element, row, out, &ret))
+        return ret;
+    return fw_games_row(provider, a1, element, row, out);
 }

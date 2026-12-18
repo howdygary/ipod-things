@@ -417,6 +417,10 @@ of `howdygary-ipod-update`), and the installed build without album art, `82bcfc6
 bytes), commit `fa47102` (branch `howdygary-ipod-video-hardware-toolkit`), whose foldersync is the
 pinned copy.
 
+`--ui` adds GaryOS's UI features to the same payload, each with its own checked words; without it
+(or with `--ui none`) the build is the sync alone, `11cbde3f…`. `--ui games` adds 2048 to Extras >
+Games ([`../ipod-video-games`](../ipod-video-games/README.md)).
+
 On macOS, the host builds below use Apple's `clang` (Xcode Command Line Tools), which needs
 `-Wno-unknown-warning-option` for `-Wno-unused-but-set-global`; keep LLVM-MinGW first in `PATH` only
 for `build.mjs`.
