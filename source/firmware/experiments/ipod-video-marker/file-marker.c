@@ -24,16 +24,16 @@ static const char *volatile cached_text __attribute__((section(".marker_state"))
 
 static void load_text(void)
 {
-    static const char name[] = "Revision\\hello.txt";
+    static const char name[] = "GaryOS\\hello.txt";
     FileMarker *file;
     unsigned length = 27;
     int status, close_status;
 
     /* A nested call sees a stable status instead of starting another operation. */
-    cached_text = "RevisionOS: loading";
+    cached_text = "GaryOS: loading";
     file = fw_alloc(sizeof(*file));
     if (!file) {
-        cached_text = "RevisionOS: alloc error";
+        cached_text = "GaryOS: alloc error";
         return;
     }
     for (unsigned i = 0; i < sizeof(*file) / sizeof(unsigned); ++i)
@@ -44,32 +44,32 @@ static void load_text(void)
     status = file_open(file->path, file->handle, 0, 0x64617461u);
     if (status != 0) {
         /* The read-open adapter maps a negative backend open to fnfErr (-43). */
-        cached_text = status == -43 ? "1.3 RevisionOS" : "RevisionOS: open error";
+        cached_text = status == -43 ? "1.3 GaryOS" : "GaryOS: open error";
         goto release;
     }
     status = file_read(file->handle, &length, file->text);
     close_status = file_close(file->handle);
     if (close_status != 0) {
-        cached_text = "RevisionOS: close error";
+        cached_text = "GaryOS: close error";
         goto release;
     }
     if ((status != 0 && status != -39) || length > 27) {
-        cached_text = "RevisionOS: read error";
+        cached_text = "GaryOS: read error";
         goto release;
     }
     if (length > 26) {
-        cached_text = "RevisionOS: text size";
+        cached_text = "GaryOS: text size";
         goto release;
     }
     while (length && (file->text[length - 1] == '\r' || file->text[length - 1] == '\n'))
         --length;
     if (length == 0 || length > 24) {
-        cached_text = "RevisionOS: text size";
+        cached_text = "GaryOS: text size";
         goto release;
     }
     for (unsigned i = 0; i < length; ++i) {
         if ((unsigned char)file->text[i] < 0x20 || (unsigned char)file->text[i] > 0x7e) {
-            cached_text = "RevisionOS: text error";
+            cached_text = "GaryOS: text error";
             goto release;
         }
     }

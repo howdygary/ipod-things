@@ -8,7 +8,7 @@ extern void version_format(unsigned short *text);
 
 void video_version_hook(unsigned short *text)
 {
-    static const char marker[] = "1.3 RevisionOS";
+    static const char marker[] = "1.3 GaryOS";
 
     version_format(text);
     if (text[0] == 3 && text[1] == '1' && text[2] == '.' && text[3] == '3') {
