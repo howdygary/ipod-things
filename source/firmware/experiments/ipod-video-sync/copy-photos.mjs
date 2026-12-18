@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copies photos into the Photos folder of an iPod Video running GaryOS (README.md, "Photos"), which builds the iPod's
+// Copies photos into the Photos folder of an iPod Video running GaryOS (PHOTOS.md), which builds the iPod's
 // Photo Database from it on eject: every folder at the top of Photos an album (with its subfolders' photos), the photos
-// at the top in the Photo Library only. The iPod decodes baseline JPEG only: a 12 MP photo in 10 to 30 seconds, one of
-// 1,024 pixels in about one. So a JPEG it decodes, of at most --max-side pixels a side (1,024), is copied byte for byte
-// with its EXIF orientation (the iPod turns it); anything else (HEIC, AVIF, PNG, GIF, TIFF, BMP, WebP, progressive or
-// CMYK JPEG, larger JPEG) becomes a baseline JPEG of at most that size, upright and in sRGB, made with sips on macOS,
-// else with ImageMagick on PATH. --keep-size keeps every size, within the iPod's 12 MiB and 32,767 pixels a side.
-// SOURCE_DIR is only read.
+// at the top in the Photo Library only. The iPod decodes baseline JPEG only: a 12 MP photo in 3 to 5 seconds in the
+// emulator, one of 1,024 pixels in about one. So a JPEG it decodes, of at most --max-side pixels a side (1,024), is
+// copied byte for byte with its EXIF orientation (the iPod turns it); anything else (HEIC, AVIF, PNG, GIF, TIFF, BMP,
+// WebP, progressive or CMYK JPEG, larger JPEG) becomes a baseline JPEG of at most that size, upright and in sRGB, made
+// with sips on macOS, else with ImageMagick on PATH. --keep-size keeps every size, within the iPod's 12 MiB and 32,767
+// pixels a side. SOURCE_DIR is only read.
 //   node copy-photos.mjs SOURCE_DIR DEST_PHOTOS_DIR [--dry-run] [--force] [--max-side N] [--keep-size]
 // DEST_PHOTOS_DIR is the Photos folder at the top of the iPod's drive: /Volumes/IPOD/Photos, E:\Photos.
 import { spawnSync } from 'node:child_process';

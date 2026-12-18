@@ -4,17 +4,20 @@ Copy album folders into `Music` on the iPod's drive with File Explorer or Finder
 songs show in the stock Music menus, with their album art. No iTunes, no app on the computer, and
 no RevisionOS core, extension loader or `/Revision` folder: a small, guarded change to Apple's
 firmware 1.3 for the iPod Video (5th generation, package 13) runs foldersync's `libsync` before
-Apple loads the music database.
+Apple loads the music database. Photos copied into a `Photos` folder show in the stock Photos menu
+the same way ([PHOTOS.md](PHOTOS.md)).
 
 **Status: running on one iPod, without album art.** The build `82bcfc6a…` (commit `fa47102`, no
 album art) has been on the owner's 5G since 2026-12-18, installed with the
 [hardware toolkit](../ipod-video-hardware/MACOS.md): About shows `1.3 GaryOS`, the first start
 seeded the database, three generic tracks copied into `Music` were listed after ejecting, and an MP3
-played. This folder now builds GaryOS with album art, a [sync report](#sync-report) and
-[`.m3u` playlists](#playlists) (`11cbde3f…`), tested in the emulator only; it installs over the
-running build in place ([upgrading](../ipod-video-hardware/MACOS.md#8-upgrading-an-installed-build)).
+played. This folder now builds GaryOS with album art, a [sync report](#sync-report),
+[`.m3u` playlists](#playlists) and [photos from a folder](PHOTOS.md) (`da3dbee0…`; `11cbde3f…`
+without photos), tested in the emulator only; it installs over the running build in place
+([upgrading](../ipod-video-hardware/MACOS.md#8-upgrading-an-installed-build)).
 [`copy-music.mjs`](#copying-a-library-copy-musicmjs) copies a library into `Music` as files the
-iPod plays, FLAC converted to Apple Lossless.
+iPod plays, FLAC converted to Apple Lossless, and [`copy-photos.mjs`](PHOTOS.md#copying-photos-copy-photosmjs)
+photos into `Photos` as JPEGs it shows.
 Install a build on any device only with the backup, plan approval and recovery steps in
 [`../ipod-video-hardware/HANDOFF.md`](../ipod-video-hardware/HANDOFF.md). Apple's firmware bytes are
 never in this repository; the recipe patches a firmware image you supply, into a folder outside the
@@ -47,6 +50,8 @@ When the music library loads (see [When it runs](#when-it-runs)):
   libsync's state in `iPod_Control\iTunes\MusicFolderSync.state`.
 - Makes a playlist of each `.m3u` or `.m3u8` file in a `Playlists` folder at the top of the drive
   (see [Playlists](#playlists)).
+- Adds the JPEG photos in a `Photos` folder at the top of the drive to Apple's Photo Library, each
+  folder there an album (see [Photos](#photos)).
 - Writes `GaryOS Sync Report.txt` at the top of the drive after a sync that found changes or a
   problem, and says so on screen for 4 s when songs were left out (FLAC, formats the iPod cannot
   play, files it could not read) or the library could not be updated (see [Sync report](#sync-report)).
@@ -182,6 +187,17 @@ node copy-music.mjs \\nas\music E:\Music [--force] [--encoder auto|afconvert|ffm
 - Tests: `node --test copy-music.test.mjs` (synthetic FLAC, MP4, JPEG and PNG; on macOS also the
   real `afconvert` and `sips`).
 
+## Photos
+
+JPEG photos copied into a `Photos` folder at the top of the drive show in Apple's Photos menu,
+grid and full screen after ejecting (the slideshow, which uses the same pictures, is not seen yet),
+each folder at the top of `Photos` an album. The
+iPod decodes them (baseline JPEG; EXIF orientation and date) into Apple's Photo Database and
+thumbnails, which 1.3 keeps in that same folder, after the music sync and album art; only new and
+changed photos are read, Hold stops a long import and leaves the rest for later, and the report and
+notice say what was left out (HEIC, PNG, progressive JPEG...). `copy-photos.mjs` converts and
+shrinks photos for it. Details, sizes and emulator results: [PHOTOS.md](PHOTOS.md).
+
 ## How
 
 | Address | Apple's word | Change |
@@ -194,10 +210,11 @@ node copy-music.mjs \\nas\music E:\Music [--force] [--encoder auto|afconvert|ffm
 | `0x1e8a94` | `bl 0x9ee70`, the About screen's version text (its only caller) | `bl vs_version_hook`: Apple's text, then exactly `1.3` becomes `1.3 GaryOS` (the marker experiment's M1a) |
 
 `build.mjs` checks the image hash and each word before changing anything, and asserts that only
-these six words of Apple's image change. The payload (150,816 bytes, then 22,944 bytes of zeroed
-`.bss`; 99,216 and 15,976 without album art) goes at `0x736800`, the extended area iPod5.5Firm
-uses on real iPods (RAM Apple's code does not use, up to `0x7F8000`, below the 8 MB limit of the
-reset code); the firmware partition grows, as with iPod5.5Firm's extended patches.
+these six words of Apple's image change. The payload (206,176 bytes, then 34,016 bytes of zeroed
+`.bss`; 162,608 and 23,464 without photos, 99,216 and 15,976 without album art) goes at
+`0x736800`, the extended area iPod5.5Firm uses on real iPods (RAM Apple's code does not use, up to
+`0x7F8000`, below the 8 MB limit of the reset code); the firmware partition grows, as with
+iPod5.5Firm's extended patches.
 
 The loader `0xb4a64` runs at start (from `0xa23fc`) and after USB (`blne` at `0x1ed2d0`); both
 reach the parse at `0xb4bd4` after the volume is mounted. Emulator trace: the boot load parses at
@@ -409,8 +426,9 @@ foldersync's `libsync` and JPEG decoder are compiled in from a pinned copy in
 elsewhere in the repository cannot change this build, and `build.mjs` refuses to build if the copy
 differs from its `SHA256SUMS`. Each build's `report.json` lists the SHA-256 of every firmware
 source. Built with LLVM-MinGW 20261020 (LLVM 23.1.4; its macOS universal release gives the same
-bytes), this folder gives GaryOS with album art, the sync report and playlists, `11cbde3f…`
-(7,727,104 bytes). Earlier builds: album art alone, `d3d91eb4…` (7,714,816 bytes, commit `c9c1a7c`
+bytes), this folder gives GaryOS with album art, the sync report, playlists and photos, `da3dbee0…`
+(7,770,112 bytes). Earlier builds: without photos, `11cbde3f…` (7,727,104 bytes, commit `9946413`
+of `howdygary-ipod-update`); album art alone, `d3d91eb4…` (7,714,816 bytes, commit `c9c1a7c`
 of `howdygary-ipod-update`), and the installed build without album art, `82bcfc6a…` (7,663,616
 bytes), commit `fa47102` (branch `howdygary-ipod-video-hardware-toolkit`), whose foldersync is the
 pinned copy.
@@ -421,7 +439,8 @@ for `build.mjs`.
 
 ```powershell
 $exp = '.\source\firmware\experiments\ipod-video-sync'
-node --test "$exp\build.test.mjs" "$exp\stream.test.mjs" "$exp\art.test.mjs" "$exp\copy-music.test.mjs"
+node --test "$exp\build.test.mjs" "$exp\stream.test.mjs" "$exp\art.test.mjs" "$exp\copy-music.test.mjs" `
+  "$exp\photo.test.mjs" "$exp\copy-photos.test.mjs"
 clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-but-set-global `
   "$exp\vsync_util.test.c" "$exp\foldersync\libsync.c" -o C:\Private\vsync-util-test.exe
 C:\Private\vsync-util-test.exe
@@ -616,3 +635,4 @@ not measured) for a 5.5G, and both mean 512-byte sectors.
 - The date added comes from the drive's file times (no clock call yet).
 - The sync report is in English, and the notice's font has only the letters its lines use.
 - Hardware: the sync report, the notice and playlists (emulator only so far).
+- Photos: see [PHOTOS.md](PHOTOS.md#not-done); nothing of them has run on an iPod yet.

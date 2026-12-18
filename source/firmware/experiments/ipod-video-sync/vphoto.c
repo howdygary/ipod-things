@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Photos for the iPod Video music folder sync.
  *
- * What Apple's firmware 1.3 needs (README.md, "Photos"): Photos/Photo Database at the top of the
+ * What Apple's firmware 1.3 needs (PHOTOS.md, "How"): Photos/Photo Database at the top of the
  * drive, which the library loader 0xb4a64 loads with 0xa2458 (the ArtworkDB's parser, 0xafd5c), as
  * iTunes writes it: images (mhii), each with a thumbnail per photo format (an mhod of type 2 holding
  * an mhni: the format, the offset of its pixels in an .ithmb file in Photos/Thumbs, the padding and

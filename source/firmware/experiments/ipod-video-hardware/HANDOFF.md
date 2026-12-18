@@ -145,8 +145,8 @@ LLVM-MinGW 20261020's macOS universal release gives the same bytes ([`MACOS.md`]
   `82BCFC6A378215F57EE282AE8D79725F8A9E9A1C91254507F19833673CA4E7D4` (7,663,616 bytes). A
   different build hash means a different compiler or source; stop. `82bcfc6a…` is GaryOS without
   album art, from commit `fa47102` (`howdygary-ipod-video-hardware-toolkit`). This branch builds
-  GaryOS with album art, a sync report and `.m3u` playlists (`11cbde3f…`) from a pinned copy of
-  foldersync; see the sync README, and **Upgrade** below for putting it over `82bcfc6a…`.
+  GaryOS with album art, a sync report, `.m3u` playlists and photos (`da3dbee0…`) from a pinned copy
+  of foldersync; see the sync README, and **Upgrade** below for putting it over `82bcfc6a…`.
 - `make-plan.mjs --expect-osos-sha256 82bcfc6a…e7d4` (full value in checklist section 8) repeats
   that check, re-verifies that the build changes Apple's code only at its six reported words,
   picks where things go, and reads every stage back. 2048-byte sectors need
@@ -194,9 +194,9 @@ Expected: About shows `1.3`.
 with a fresh dump (the iPod writes to its head after an install) and `make-plan.mjs` given the
 installed build and Apple's OSOS it was made from (`--installed-build`, `--stock-osos`). It accepts
 only that build on the iPod and plans in place only: no image moves and the partition table stays,
-326 sectors from `82bcfc6a…` to `11cbde3f…`. Its `--restore` goes back to the installed build;
-undo that first before the install's own Undo. Rehearsed on copies of the owner's head and in the
-emulator; not yet done on the iPod.
+326 sectors from `82bcfc6a…` to `11cbde3f…`, 385 to `da3dbee0…` (with photos). Its `--restore`
+goes back to the installed build; undo that first before the install's own Undo. Rehearsed on
+copies of the owner's head and in the emulator; not yet done on the iPod.
 
 **Recovery** (checklist "If the iPod doesn't start"): reset, then Disk Mode (Select + Play/Pause at
 the Apple logo), connect, Undo. Disk Mode runs from the NOR flash, which nothing here writes; on the
