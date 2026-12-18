@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { coverJpeg, paintCover } from './sample-covers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const foldersync = path.resolve(here, '..', '..', 'extensions', 'foldersync');
+const foldersync = path.join(here, 'foldersync');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'vart-'));
 const exe = path.join(work, process.platform === 'win32' ? 'host-art.exe' : 'host-art');
 
@@ -26,7 +26,7 @@ function run(cmd, args) {
 
 before(() => {
     const r = run('clang', ['-std=gnu11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
-        '-Wno-unused-but-set-global', path.join(here, 'host', 'host_art.c'), path.join(here, 'vart.c'),
+        '-Wno-unknown-warning-option', '-Wno-unused-but-set-global', path.join(here, 'host', 'host_art.c'), path.join(here, 'vart.c'),
         path.join(foldersync, 'rbjpeg.c'), path.join(foldersync, 'dither565.c'), '-o', exe]);
     assert.equal(r.status, 0, r.stderr);
 });

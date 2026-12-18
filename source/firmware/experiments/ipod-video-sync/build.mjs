@@ -15,6 +15,32 @@ import { parseArgs } from 'node:util';
 const source = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(source, '..', '..', '..', '..');
 
+/**
+ * foldersync's libsync and JPEG decoder, as tested on hardware: a pinned copy in ./foldersync, so a
+ * newer foldersync elsewhere in the repository can never change this build. Updating the copy is
+ * deliberate: replace the files, regenerate SHA256SUMS, and record the new build's hash.
+ */
+export function checkVendored(folder = path.join(source, 'foldersync')) {
+    const listed = fs.readFileSync(path.join(folder, 'SHA256SUMS'), 'utf8').trim().split(/\r?\n/)
+        .map(line => /^([0-9a-f]{64}) {2}(\S+)$/.exec(line))
+        .map(match => (assert(match, 'Malformed foldersync/SHA256SUMS'), { sha256: match[1], name: match[2] }));
+    const present = fs.readdirSync(folder).filter(name => /\.[ch]$/.test(name)).sort();
+    assert.deepEqual(present, listed.map(entry => entry.name).sort(), 'foldersync/ holds files SHA256SUMS does not list, or misses some');
+    for (const { name, sha256: expected } of listed) {
+        assert.equal(sha256(fs.readFileSync(path.join(folder, name))), expected, `foldersync/${name} differs from its pinned hash`);
+    }
+    return listed;
+}
+
+/** SHA-256 of every source that can reach the firmware: this folder's C files and headers and the pinned copy. */
+export function sourceManifest(folder = source) {
+    const names = [
+        ...fs.readdirSync(folder).filter(name => /\.[ch]$/.test(name) && !/\.test\.c$/.test(name)),
+        ...fs.readdirSync(path.join(folder, 'foldersync')).filter(name => /\.[ch]$/.test(name)).map(name => `foldersync/${name}`),
+    ].sort();
+    return Object.fromEntries(names.map(name => [name, sha256(fs.readFileSync(path.join(folder, name)))]));
+}
+
 export const recipe = Object.freeze({
     sha256: 'f7b7670bafd1d6ac45effa00b4d314550c030218a953468cfc6057d6d80e6ea7',
     bytes: 0x735a00,
@@ -134,6 +160,7 @@ function build() {
     assert(fs.statSync(inputPath).isFile(), 'Input must be a regular OSOS file');
     const input = fs.readFileSync(inputPath);
     validateInput(input);
+    checkVendored();
 
     // Resolve the existing parent too, so a repository junction cannot hide the output.
     const parent = fs.realpathSync(path.dirname(outputPath));
@@ -147,7 +174,7 @@ function build() {
     run('clang', [...cflags, '-Oz', '-c', path.join(source, 'vsync.c'), '-o', out('vsync.o')]);
     run('clang', [...cflags, '-Oz', '-c', path.join(source, 'vart.c'), '-o', out('vart.o')]);
     // the album art decoder (foldersync's rbjpeg and its dither table), at -O2: it runs per cover
-    const foldersync = path.join(source, '..', '..', 'extensions', 'foldersync');
+    const foldersync = path.join(source, 'foldersync');
     run('clang', [...cflags, '-O2', '-c', path.join(foldersync, 'rbjpeg.c'), '-o', out('rbjpeg.o')]);
     run('clang', [...cflags, '-O2', '-c', path.join(foldersync, 'dither565.c'), '-o', out('dither565.o')]);
     // -O2: at -Oz LLVM may turn the 64-bit shift helpers back into calls of themselves
@@ -215,6 +242,7 @@ ASSERT(__vs_end <= 0x${recipe.limit.toString(16)}, "Payload too large")
         })),
         largestStackFrames: Object.fromEntries(stack),
         compiler: run('clang', ['--version']).split(/\r?\n/)[0],
+        sources: sourceManifest(),
     };
     fs.writeFileSync(out('report.json'), `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' });
     console.log(JSON.stringify(report, null, 2));

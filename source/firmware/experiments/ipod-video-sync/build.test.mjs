@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { test } from 'node:test';
-import { applyPayload, branch, expectedWord, recipe, sha256, validateInput } from './build.mjs';
+import { fileURLToPath } from 'node:url';
+import { applyPayload, branch, checkVendored, expectedWord, recipe, sha256, sourceManifest, validateInput } from './build.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
 
 /** A small image with the recipe's shape: four patch sites (one conditional), the end marker, an empty tail. */
 function fixture() {
@@ -72,4 +78,27 @@ test('refuses other images, changed sites, a used tail and misplaced payloads or
     assert.throws(() => applyPayload(input, Buffer.alloc(0x201), hooks, spec), /exceeds/);
     assert.throws(() => applyPayload(input, Buffer.alloc(0x10), hooks, spec), /hook_b outside the payload/);
     assert.throws(() => applyPayload(input, Buffer.alloc(0x40), { ...hooks, hook_c: 0x100 }, spec), /hook_c outside/);
+});
+
+test('the pinned foldersync copy matches its hashes, and a changed, extra or missing file is refused', () => {
+    assert.equal(checkVendored().length, 10);
+    const copy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vsync-pin-')), 'foldersync');
+    fs.cpSync(path.join(here, 'foldersync'), copy, { recursive: true });
+    checkVendored(copy);
+    fs.appendFileSync(path.join(copy, 'audio_tags.h'), '\n');
+    assert.throws(() => checkVendored(copy), /audio_tags\.h differs from its pinned hash/);
+    fs.cpSync(path.join(here, 'foldersync', 'audio_tags.h'), path.join(copy, 'audio_tags.h'));
+    fs.writeFileSync(path.join(copy, 'extra.c'), '');
+    assert.throws(() => checkVendored(copy), /does not list, or misses some/);
+    fs.rmSync(path.join(copy, 'extra.c'));
+    fs.rmSync(path.join(copy, 'tables.h'));
+    assert.throws(() => checkVendored(copy), /does not list, or misses some/);
+});
+
+test("the build report's source list covers the firmware sources and the pinned copy, not tests or host programs", () => {
+    const sources = sourceManifest();
+    for (const name of ['vsync.c', 'vstream.c', 'vart.c', 'rt.c', 'fw13.h', 'foldersync/libsync.c', 'foldersync/audio_tags.h', 'foldersync/rbjpeg.c']) {
+        assert.equal(sources[name], sha256(fs.readFileSync(path.join(here, name))), name);
+    }
+    assert(!Object.keys(sources).some(name => /\.test\.c$|^host\//.test(name)));
 });

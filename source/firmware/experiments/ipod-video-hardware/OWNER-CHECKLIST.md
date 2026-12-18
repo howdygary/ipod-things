@@ -134,8 +134,8 @@ The compiler is pinned so your GaryOS is byte-for-byte the one that was tested.
 ### 7. Build GaryOS (the iPod can stay unplugged)
 
 This downloads Apple's iPod Video 1.3 update from Apple and checks it, then builds GaryOS from it.
-Build in the `howdygary-ipod-video-hardware-toolkit` clone from step 3: branches on a newer `main`
-carry a newer foldersync, which the build compiles in, and give a different hash.
+Build in the `howdygary-ipod-video-hardware-toolkit` clone from step 3: this checklist installs its
+build, GaryOS without album art. Newer branches build newer versions with other hashes.
 
 ```powershell
 $fw = "$HOME\ipod-backup\garyos"

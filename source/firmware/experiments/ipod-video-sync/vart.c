@@ -31,7 +31,7 @@
 #include <stdint.h>
 
 #include "vart.h"
-#include "../../extensions/foldersync/rbjpeg.h"
+#include "foldersync/rbjpeg.h"
 
 void *memcpy(void *d, const void *s, size_t n);
 void *memset(void *d, int c, size_t n);

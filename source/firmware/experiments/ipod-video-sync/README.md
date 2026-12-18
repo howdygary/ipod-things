@@ -6,13 +6,15 @@ no RevisionOS core, extension loader or `/Revision` folder: a small, guarded cha
 firmware 1.3 for the iPod Video (5th generation, package 13) runs foldersync's `libsync` before
 Apple loads the music database.
 
-**Status: running on one iPod.** The build `82bcfc6a…` has been on the owner's 5G since 2026-12-18,
-installed with the [hardware toolkit](../ipod-video-hardware/MACOS.md): About shows `1.3 GaryOS`,
-the first start seeded the database, three generic tracks copied into `Music` were listed after
-ejecting, and an MP3 played. Install it on any other device only with the backup, plan approval and
-recovery steps in [`../ipod-video-hardware/HANDOFF.md`](../ipod-video-hardware/HANDOFF.md). Apple's
-firmware bytes are never in this repository; the recipe patches a firmware image you supply, into a
-folder outside the Git worktree.
+**Status: running on one iPod, without album art.** The build `82bcfc6a…` (commit `fa47102`, no
+album art) has been on the owner's 5G since 2026-12-18, installed with the
+[hardware toolkit](../ipod-video-hardware/MACOS.md): About shows `1.3 GaryOS`, the first start
+seeded the database, three generic tracks copied into `Music` were listed after ejecting, and an MP3
+played. This folder now builds GaryOS with album art (`d3d91eb4…`), tested in the emulator only.
+Install a build on any device only with the backup, plan approval and recovery steps in
+[`../ipod-video-hardware/HANDOFF.md`](../ipod-video-hardware/HANDOFF.md). Apple's firmware bytes are
+never in this repository; the recipe patches a firmware image you supply, into a folder outside the
+Git worktree.
 
 ## What it does
 
@@ -313,31 +315,38 @@ ArtworkDB to each of them: 0.23 s for 5,000 songs with art (see [Emulator result
 Requires Node.js, LLVM-MinGW (`clang`, `ld.lld`, `llvm-objcopy`, `llvm-nm`, `llvm-readelf`,
 `llvm-objdump`) and, for the emulator, the setup in the marker experiment's README.
 
-The installed build, `82bcfc6a…` (7,663,616 bytes), is this folder and `extensions/foldersync` at
-commit `fa47102` (branch `howdygary-ipod-video-hardware-toolkit`), built with LLVM-MinGW 20261020
-(LLVM 23.1.4). Its macOS universal release gives the same bytes. The build compiles foldersync's
-`libsync.c` in, so a newer foldersync (RevisionOS v1.80.0's, on `main` and the branches from it)
-gives a different, untested build (`178bc0da…`).
+foldersync's `libsync` and JPEG decoder are compiled in from a pinned copy in
+[`foldersync/`](foldersync/README.md), not from `../../extensions/foldersync`: a newer foldersync
+elsewhere in the repository cannot change this build, and `build.mjs` refuses to build if the copy
+differs from its `SHA256SUMS`. Each build's `report.json` lists the SHA-256 of every firmware
+source. Built with LLVM-MinGW 20261020 (LLVM 23.1.4; its macOS universal release gives the same
+bytes), this folder gives GaryOS with album art, `d3d91eb4…` (7,714,816 bytes). The installed build
+without album art, `82bcfc6a…` (7,663,616 bytes), is commit `fa47102` (branch
+`howdygary-ipod-video-hardware-toolkit`), whose foldersync is the pinned copy.
+
+On macOS, the host builds below use Apple's `clang` (Xcode Command Line Tools), which needs
+`-Wno-unknown-warning-option` for `-Wno-unused-but-set-global`; keep LLVM-MinGW first in `PATH` only
+for `build.mjs`.
 
 ```powershell
 $exp = '.\source\firmware\experiments\ipod-video-sync'
 node --test "$exp\build.test.mjs" "$exp\stream.test.mjs" "$exp\art.test.mjs"
 clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-but-set-global `
-  "$exp\vsync_util.test.c" .\source\firmware\extensions\foldersync\libsync.c -o C:\Private\vsync-util-test.exe
+  "$exp\vsync_util.test.c" "$exp\foldersync\libsync.c" -o C:\Private\vsync-util-test.exe
 C:\Private\vsync-util-test.exe
 
 # The patched OSOS, from your own package-13 OSOS (see the marker experiment for extracting it)
 node "$exp\build.mjs" --input C:\Private\package-13.osos.bin --output-dir C:\Private\vsync-build
 
 # Host reference: sync a folder laid out like the iPod's drive (libsync, or the streaming update)
-clang -std=gnu11 -O2 "$exp\host\host_sync.c" .\source\firmware\extensions\foldersync\libsync.c -o C:\Private\host-sync.exe
+clang -std=gnu11 -O2 "$exp\host\host_sync.c" "$exp\foldersync\libsync.c" -o C:\Private\host-sync.exe
 clang -std=gnu11 -O2 "$exp\host\host_stream.c" -o C:\Private\host-stream.exe
 node "$exp\make-samples.mjs" C:\Private\lib\Music
 C:\Private\host-sync.exe C:\Private\lib --seed
 C:\Private\host-stream.exe C:\Private\lib --engine stream --mem 16777216
 
 # The same with the album art step (vart.c)
-$fsx = '.\source\firmware\extensions\foldersync'
+$fsx = "$exp\foldersync"
 clang -std=gnu11 -O2 "$exp\host\host_art.c" "$exp\vart.c" "$fsx\rbjpeg.c" "$fsx\dither565.c" -o C:\Private\host-art.exe
 node "$exp\make-samples.mjs" C:\Private\art\Music --batch art
 C:\Private\host-art.exe C:\Private\art --seed --load

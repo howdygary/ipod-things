@@ -100,10 +100,11 @@ node -e "const fs=require('node:fs');fs.writeFileSync(process.argv[2],fs.readFil
 echo "f7b7670bafd1d6ac45effa00b4d314550c030218a953468cfc6057d6d80e6ea7  package-13.osos.bin" | shasum -a 256 -c -
 ```
 
-Build from the tested sources, commit `fa47102` (branch `howdygary-ipod-video-hardware-toolkit`).
-The build compiles `extensions/foldersync/libsync.c`, and this branch carries RevisionOS v1.80.0's
-newer foldersync (`audio_tags.h`): built here it gives `178bc0da…` (7,665,664 bytes), which was
-never tested. Don't install that.
+Build from the tested sources, commit `fa47102` (branch `howdygary-ipod-video-hardware-toolkit`):
+that is the build installed on the owner's iPod, GaryOS without album art. This branch's own
+`build.mjs` builds GaryOS with album art (`d3d91eb4…`) from a pinned copy of foldersync (see the
+sync README); an older checkout whose foldersync came from RevisionOS v1.80.0 gave `178bc0da…`
+instead, which was never tested. Don't install that.
 
 ```sh
 repo=/path/to/your/clone

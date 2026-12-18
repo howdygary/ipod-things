@@ -143,9 +143,9 @@ LLVM-MinGW 20261020's macOS universal release gives the same bytes ([`MACOS.md`]
 - `iPod_13.1.3.ipsw` must hash to `66AAD071…6CB7`, its OSOS to `F7B7670B…6EA7`, and the GaryOS
   build's `osos-vsync.bin` to
   `82BCFC6A378215F57EE282AE8D79725F8A9E9A1C91254507F19833673CA4E7D4` (7,663,616 bytes). A
-  different build hash means a different compiler or source; stop. Build from commit `fa47102`
-  (`howdygary-ipod-video-hardware-toolkit`): branches on a newer `main`, this one included, carry
-  RevisionOS v1.80.0's foldersync, which the build compiles in, and give `178bc0da…`.
+  different build hash means a different compiler or source; stop. `82bcfc6a…` is GaryOS without
+  album art, from commit `fa47102` (`howdygary-ipod-video-hardware-toolkit`). This branch builds
+  GaryOS with album art (`d3d91eb4…`) from a pinned copy of foldersync; see the sync README.
 - `make-plan.mjs --expect-osos-sha256 82bcfc6a…e7d4` (full value in checklist section 8) repeats
   that check, re-verifies that the build changes Apple's code only at its six reported words,
   picks where things go, and reads every stage back. 2048-byte sectors need

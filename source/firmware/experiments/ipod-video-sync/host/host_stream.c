@@ -7,7 +7,7 @@
  * --rng and --now fix the inputs that make new dbids and dates, so the two engines can be
  * compared byte for byte (stream.test.mjs). --seed writes an empty database when ROOT has none. */
 #include <time.h>
-#include "../../../extensions/foldersync/libsync.c"
+#include "../foldersync/libsync.c"
 #include "../vstream.c"
 #include "host_port.h"
 

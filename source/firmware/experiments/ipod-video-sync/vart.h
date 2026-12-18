@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "../../extensions/foldersync/libsync.h"
+#include "foldersync/libsync.h"
 
 /* Paths as libsync's port layer takes them (after the root). The sync's own thumbnails go in
  * F1028_50.ithmb and F1029_50.ithmb: iTunes numbers its files from 1. */

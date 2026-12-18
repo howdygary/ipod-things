@@ -9,7 +9,7 @@
  * back the list of songs with art as every library load does. Prints the music sync's counts and
  * then the art step's. Build: clang host_art.c ../vart.c foldersync's rbjpeg.c and dither565.c. */
 #include <time.h>
-#include "../../../extensions/foldersync/libsync.c"
+#include "../foldersync/libsync.c"
 #include "../vstream.c"
 #include "host_port.h"
 #include "../vart.h"

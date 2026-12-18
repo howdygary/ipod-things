@@ -36,7 +36,7 @@ int vs_snprintf(char *buf, size_t size, const char *fmt, ...);
 #define LS_MEMCMP   memcmp
 #define LS_STRLEN   strlen
 #define LS_SNPRINTF vs_snprintf
-#include "../../extensions/foldersync/libsync.c"
+#include "foldersync/libsync.c"
 #include "vstream.c"
 
 /* What the last runs did, for the emulator tests (build.mjs reports the address). */

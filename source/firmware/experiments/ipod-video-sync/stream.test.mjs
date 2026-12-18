@@ -25,7 +25,7 @@ function run(cmd, args) {
 
 before(() => {
     const r = run('clang', ['-std=gnu11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
-        '-Wno-unused-but-set-global', path.join(here, 'host', 'host_stream.c'), '-o', exe]);
+        '-Wno-unknown-warning-option', '-Wno-unused-but-set-global', path.join(here, 'host', 'host_stream.c'), '-o', exe]);
     assert.equal(r.status, 0, r.stderr);
 });
 after(() => { if (!process.env.VSTREAM_KEEP) fs.rmSync(work, { recursive: true, force: true }); else console.log(work); });

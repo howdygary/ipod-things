@@ -20,7 +20,7 @@
 #define O_BINARY 0
 #endif
 
-#include "../../../extensions/foldersync/libsync.h"
+#include "../foldersync/libsync.h"
 #include "../vsync_seed.h"
 #include "../vsync_util.h"
 
