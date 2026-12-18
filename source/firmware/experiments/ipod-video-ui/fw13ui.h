@@ -35,6 +35,7 @@ int   fw_display_bind(void *server, int layer);               /* 0x164878 */
 int   fw_display_flush(void *server, int layer);              /* 0x1650f8 */
 void  fw_display_lock(void *mutex);                           /* 0xc9a84 (also the play list's lock) */
 void  fw_display_unlock(void *mutex);                         /* 0xc9b58 */
+void  fw_display_end(void *arg, int zero);                    /* 0xc3004: the end-of-drawing callback, flushes */
 #define FW_LAYER_INDEX     (*(volatile int *)0x1081e0d4u)
 #define FW_SERVER_LAYERS   0x110u                             /* layer N = server + 0x110 + N * 0x90 */
 #define FW_LAYER_SIZE      0x90u
@@ -84,6 +85,11 @@ void *ui_alloc(uint32_t n);                                   /* 0x25a974 */
 void  ui_free(void *p);                                       /* 0x25a8e4 */
 #define FW_HEAP_OBJECT     (*(uint32_t **)0x1081da00u)
 
+/* ---- resources: View 24430 (the main menu) and its table entry {offset, size} from the data base 0x3385f4 ---- */
+#define FW_VIEW_MAIN_MENU_ENTRY        0x337428u
+#define FW_VIEW_MAIN_MENU_STOCK_OFFSET 0x1a41c4u
+#define FW_VIEW_MAIN_MENU_STOCK_SIZE   0xd0u
+
 /* ---- the music library (iPod5.5Firm cover-flow.md, song-info.md, album-artist.md) ---- */
 #define FW_PROVIDER        (*(char **)0x1081da18u)            /* the main provider of the music screens */
 #define FW_PROVIDER_LIBRARY 0x1cu
@@ -105,5 +111,53 @@ int   fw_pool_copy(void *pool, int index, void *buf, int *len, int max);   /* 0x
 #define FW_TRACK_NUMBER    0x80u                              /* u16 */
 #define FW_TRACK_DISC      0x84u                              /* u16 */
 #define FW_TRACK_DBID_UI   0x108u                             /* 64-bit */
+
+/* ---- the split main menu's pane (splitpane.c): this experiment's disassembly and emulator probes, and
+ *      iPod5.5Firm split-clock 1.5 (work surfaces, the language manager, the time) ---- */
+#define FW_DISPLAY_FORMAT  (*(volatile uint16_t *)0x1088362eu) /* display info 0x10883614 + 0x1a: 0x565, RGB565 */
+#define FW_SURFACE_PIXELS  4u                                 /* a work surface (0xb4 bytes): its pixels, in rows */
+#define FW_SURFACE_ROW     8u                                 /* bytes from one row to the next */
+#define FW_SURFACE_BITS    0xcu                               /* bits of a pixel */
+#define FW_SURFACE_RECT    0x98u                              /* top, left, bottom, right */
+#define FW_LIST_SELECTION  0xa4u                              /* a list: an object whose +0x14 is the highlighted row */
+#define FW_LIST_MENU       0x144u                             /* a menu list: its menu data (fw_menu_item_at) */
+#define FW_MENU_ITEM_RECORD 0x10u                             /* an item: its Menu record; record + 0x14 the label (i16) */
+#define FW_TAG_DRAW        0x44726177u                        /* 'Draw': the main provider gives 0x63c7 as the song's cover surface */
+void *fw_menu_item_at(void *menu_data, int row);              /* 0x2183ec */
+void  fw_surface_make(void *surface, const fw_rect *r, unsigned format, int a, int b); /* 0x13b91c: pixels from the heap */
+void  fw_surface_free(void *surface);                         /* 0x13ba74: frees the pixels, not the object */
+void  fw_gc_make(void *gc, void *surface);                    /* 0x211ac8: a 0x44-byte gc on a surface */
+void  fw_gc_free(void *gc);                                   /* 0x211c04 */
+void  fw_gc_blit(void *gc, void *from_gc, const fw_rect *from, const fw_rect *to); /* 0x210114: 1:1; copies in mode 0 */
+void  fw_apply_type(void *label, const void *type, void *gc, uint8_t *align); /* 0x21a168: a Type's font, size, colour */
+void  fw_gc_move(void *gc, int x, int baseline);              /* 0x211754: the pen */
+void  fw_gc_text(void *gc, const char *utf8, int width, int align); /* 0x21093c: align 0 left, 1 centre, 2 right */
+int   fw_gc_text_width(void *gc, const char *utf8, int width, int flag); /* 0x2115a4 */
+int   fw_gc_ascent(void *gc);                                 /* 0x2551ec */
+int   fw_gc_descent(void *gc);                                /* 0x255220 */
+void  fw_current_time(void *calendar);                        /* 0xd252c: +0 s, +1 min, +2 h, +3 day, +4 month, +6 year */
+void *fw_str_table(void);                                     /* 0x21f3b8: the language manager; slot +0x7c formats */
+int   fw_play_state(void *library);                           /* 0x9ba00: 0 none, 1 playing, 2 paused */
+int   fw_volume_kb(int volume);                               /* 0xdaf64: the disk's capacity (About's) */
+int   fw_volume_free_kb(int volume);                          /* 0xd3ee0: its free space (About's) */
+
+/* ---- Cover Flow (coverflow.c, uiart.c): iPod5.5Firm re/cover-flow.md and cover_flow.c 0.6.8, and this
+ *      experiment's disassembly of a string pool's lock (0xa71d8: + 0x24 counts), unlock (0xb9ef4) and view
+ *      (0x9efe0, which refuses an unlocked pool) ---- */
+#define FW_ALBUMS_LIST_ID  0x6382u                            /* the Albums screen's list (element ID) */
+#define FW_ALBUM_CELL_ID   0x6421u                            /* the album label of its row template */
+#define FW_LIST_CELL       0xa8u                              /* a list: its row template (a view) */
+#define FW_LIST_ROWS       0xb8u                              /* a list: its row count */
+#define FW_LIST_TIMER      0xccu                              /* a list: its 0x28-byte timer (the row's blink) */
+#define FW_LIST_SET_SELECTION 0x138u                          /* browse-list vtable slot (list, row): 0x23a04c */
+#define FW_CONTEXT_FOCUS   0x28u                              /* fw_ui_context() + 0x28: the focused object */
+#define FW_UI_KEYS_DOWN    0x44u                              /* byte of the UI handler's object: keys down */
+#define FW_LABEL_STATE     0x1b8u                             /* a label: a byte the label draw writes */
+#define FW_LAYER_SURFACE   0xcu                               /* a layer: its BCM surface (+ 0x10: the stride) */
+#define FW_LAYER_COUNT     11
+#define FW_EVENT_WORDS     5                                  /* an event: vtable, type, three words */
+int   fw_pool_text(void *pool, int index, const uint16_t **text, int *bytes); /* 0x9efe0: bytes of UTF-16 */
+int   fw_pool_lock(void *pool);                               /* 0xa71d8 */
+int   fw_pool_unlock(void *pool);                             /* 0xb9ef4 */
 
 #endif

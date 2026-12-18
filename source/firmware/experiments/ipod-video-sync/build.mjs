@@ -297,7 +297,8 @@ function build() {
 
     const output = applyPayload(input, payload, symbols, spec);
     fs.writeFileSync(out('osos-vsync.bin'), output, { flag: 'wx' });
-    const frames = names => names.flatMap(name => fs.readFileSync(out(`${name}.su`), 'utf8').split(/\r?\n/))
+    const frames = names => names.filter(name => fs.existsSync(out(`${name}.su`)))  // none for data-only sources
+        .flatMap(name => fs.readFileSync(out(`${name}.su`), 'utf8').split(/\r?\n/))
         .filter(Boolean).map(line => line.split('\t')).map(([fn, bytes]) => [fn.split(':').at(-1), Number(bytes)])
         .sort((a, b) => b[1] - a[1]).slice(0, 8);
     const stack = frames(['vsync', 'vart', 'rbjpeg']);

@@ -35,7 +35,7 @@ test("UI firmware names neither repeat the sync's nor point outside Apple's imag
     // each hooked word's original is linked under a name (uihooks.c calls it)
     const originals = { 0x6772c0: 'fw_list_event', 0x6701f0: 'fw_ui_event', 0x17ef8c: 'fw_display_damage',
         0x6776f8: 'fw_menu_activate', 0x677a14: 'fw_label_draw', 0x6701ec: 'fw_status_event', 0x670fa8: 'fw_notify',
-        0x66c94c: 'fw_settings_get', 0x66c950: 'fw_settings_set' };
+        0x66c94c: 'fw_settings_get', 0x66c950: 'fw_settings_set', 0x17ef94: 'fw_display_end' };
     for (const site of uiSites.filter(site => site.kind === 'word'))
         assert.equal(fw13ui[originals[site.at]], site.word, `0x${site.at.toString(16)}`);
     assert.equal(fw13ui.fw_lookup_continue, 0x21f258);

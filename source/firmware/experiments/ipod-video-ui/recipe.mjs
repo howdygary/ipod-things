@@ -10,6 +10,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { uiLayout } from './layout.mjs';
+import { menusLayout } from './menus.mjs';
 
 export const folder = path.dirname(fileURLToPath(import.meta.url));
 export const features = Object.freeze(['split', 'coverflow']);
@@ -32,6 +33,7 @@ export const fw13ui = Object.freeze({
     // the display
     fw_display_server: 0x1647c0, fw_display_bind: 0x164878, fw_display_flush: 0x1650f8,
     fw_display_lock: 0x0c9a84, fw_display_unlock: 0x0c9b58,
+    fw_display_end: 0x0c3004,   // the screen bitmap's end-of-drawing callback (S1: literal 0x17ef94)
     // views, graphics, events, timers
     fw_view_invalidate: 0x21ac04, fw_ui_context: 0x101800, fw_ui_click: 0x0a69dc, fw_dispatch_event: 0x13d524,
     fw_ui_activity: 0x1d813c, fw_timer_make: 0x13d7c8, fw_timer_stop: 0x151c98, fw_timer_set: 0x151c24,
@@ -41,6 +43,11 @@ export const fw13ui = Object.freeze({
     fw_surface_make: 0x13b91c, fw_surface_free: 0x13ba74, fw_picture_draw: 0x2506bc, fw_picture_rect: 0x250714,
     fw_child_first: 0x17cda4, fw_child_next: 0x17cc8c, fw_child_end: 0x17cde4, fw_show_child: 0x1ae6d0,
     fw_apply_type: 0x21a168, fw_binding_free: 0x149e8c, fw_clock_row_draw: 0x1ab064,
+    // the split pane's text in a gc of its own (this experiment's disassembly of the label's text draw
+    // 0x2438bc: the pen, the plain text draw, the width and the font's ascent and descent) and About's disk
+    // capacity and free space in KB (0xa0308 and 0xa0328 call them for About)
+    fw_gc_move: 0x211754, fw_gc_text: 0x21093c, fw_gc_ascent: 0x2551ec, fw_gc_descent: 0x255220,
+    fw_gc_text_width: 0x2115a4, fw_volume_kb: 0x0daf64, fw_volume_free_kb: 0x0d3ee0,
     // memory: the general allocator (not fw_malloc's context heap)
     ui_alloc: 0x25a974, ui_free: 0x25a8e4, ui_free_mode2: 0x25a8f4, fw_memset0: 0x07ccd0, fw_strcpy: 0x07cd6c,
     // the music library, the play list, settings
@@ -53,6 +60,9 @@ export const fw13ui = Object.freeze({
     // strings, time, restart, files (the sync's fw13 has the C file layer)
     fw_str_table: 0x21f3b8, fw_str_lookup: 0x21f418, fw_current_time: 0x0d252c,
     fw_prepare_restart: 0x094e08, fw_restart: 0x001630, fw_save_all: 0x1ee8b8, fw_file_make: 0x0e468c,
+    // Cover Flow's album table: a string pool's lock and unlock, which its string view (fw_pool_text) wants
+    // (this experiment's disassembly of 0x9efe0 -> 0x10a650, 0xa71d8 and 0xb9ef4: pool + 0x24 counts them)
+    fw_pool_lock: 0x0a71d8, fw_pool_unlock: 0x0b9ef4,
 });
 
 /** Guarded words, by feature (a shared word is changed once if either feature is built). */
@@ -69,6 +79,8 @@ export const uiSites = Object.freeze([
     { at: 0x677a14, kind: 'word', word: 0x00244924, hook: 'ui_hook_label_draw', features: ['split'] },
     { at: 0x6701ec, kind: 'word', word: 0x001d93c4, hook: 'ui_hook_status_event', features: ['split'] },
     { at: 0x670fa8, kind: 'word', word: 0x0021f37c, hook: 'ui_hook_notify', features: ['split'] },
+    // the half-width title bar: the end-of-drawing callback literal 0x17eeb0 registers (S1, this experiment)
+    { at: 0x17ef94, kind: 'word', word: 0x000c3004, hook: 'ui_hook_flush', features: ['split'] },
     // Settings > Split Menu (album-artists, dark-mode)
     { at: 0x66c94c, kind: 'word', word: 0x00190b00, hook: 'ui_hook_settings_get', features: ['split'] },
     { at: 0x66c950, kind: 'word', word: 0x001919d8, hook: 'ui_hook_settings_set', features: ['split'] },
@@ -77,9 +89,9 @@ export const uiSites = Object.freeze([
 /** Sources by feature; -O2 where a loop draws pixels, -Oz elsewhere. Planned files not written yet are left
  *  out (the build report lists what it compiled). */
 export const modules = Object.freeze({
-    common: [['uihooks.c', '-Oz'], ['uiweak.c', '-Oz'], ['uiart.c', '-O2']],
-    coverflow: [['coverflow.c', '-O2'], ['coverflow_card.c', '-O2'], ['cfentry.c', '-Oz']],
-    split: [['splitpane.c', '-O2'], ['pane_music.c', '-O2'], ['titlebar.c', '-O2'], ['uientry.c', '-Oz']],
+    common: [['uihooks.c', '-Oz'], ['uiweak.c', '-Oz'], ['uiart.c', '-O2'], ['uientry.c', '-Oz']],
+    coverflow: [['coverflow.c', '-O2'], ['cfdraw.c', '-O2'], ['coverflow_card.c', '-O2']],
+    split: [['splitpane.c', '-Oz'], ['panedraw.c', '-O2'], ['pane_music.c', '-O2'], ['titlebar.c', '-O2']],
 });
 
 /**
@@ -96,13 +108,15 @@ export function uiModule({ featureList, input }) {
     const sites = uiSites.filter(site => site.features.some(name => featureList.includes(name)))
         .map(({ features: _features, ...site }) => site);
     const layout = uiLayout({ input, featureList });
+    const menus = menusLayout({ input, featureList });
+    const generated = [layout.source, menus.source].filter(Boolean).join('\n');
     return {
         features: featureList,
         sources,
         includes: [folder],
         symbols: fw13ui,
-        sites: [...sites, ...layout.sites],
-        generated: layout.source ? [{ name: 'ui_layout.c', text: layout.source }] : [],
+        sites: [...sites, ...layout.sites, ...menus.sites],
+        generated: generated ? [{ name: 'ui_layout.c', text: generated }] : [],
         keep: ['.rodata.ui_layout*', '.data.ui_layout*'],
     };
 }
