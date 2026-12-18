@@ -18,7 +18,7 @@
 #define VS_BLUE  0x2b9fu
 
 /* 9 rows of 5 bits per glyph (7 above the baseline, 2 for descenders), the leftmost pixel in bit 4. */
-static const char vs_chars[] = "0123456789ULCASabcdefghiklmnoprstuvwy ,.MNTFPGOR";
+static const char vs_chars[] = "0123456789ULCASabcdefghiklmnoprstuvwy ,.MNTFPGORHEI";
 static const uint8_t vs_glyphs[][9] = {
     { 14, 17, 19, 21, 25, 17, 14 }, { 4, 12, 4, 4, 4, 4, 14 }, { 14, 17, 1, 2, 4, 8, 31 },
     { 31, 2, 4, 2, 1, 17, 14 }, { 2, 6, 10, 18, 31, 2, 2 }, { 31, 16, 30, 1, 1, 17, 14 },
@@ -62,6 +62,9 @@ static const uint8_t vs_glyphs[][9] = {
     { 14, 17, 16, 23, 17, 17, 15 },     /* G */
     { 14, 17, 17, 17, 17, 17, 14 },     /* O */
     { 30, 17, 17, 30, 20, 18, 17 },     /* R */
+    { 17, 17, 17, 31, 17, 17, 17 },     /* H */
+    { 31, 16, 16, 30, 16, 16, 31 },     /* E */
+    { 14, 4, 4, 4, 4, 4, 14 },          /* I */
 };
 
 static void vs_fill(uint16_t *fb, int x0, int y0, int w, int h, uint16_t c)
@@ -130,6 +133,37 @@ static void vs_draw_progress(uint16_t *fb, const char *doing, uint32_t num, uint
         *p = 0;
         vs_text_centred(fb, 150, 2, VS_GREY, line);
     }
+}
+
+/* The photo step (vphoto.c): "Adding Photos", a bar with n of m, the time left once it can be told
+ * (secs_left > 0) and how to stop. */
+static void vs_draw_photos(uint16_t *fb, uint32_t num, uint32_t den, uint32_t secs_left)
+{
+    char line[48], *p;
+    const char *s;
+    uint32_t w = !den || num >= den ? 236u : (uint32_t)((uint64_t)num * 236u / den), mins = (secs_left + 30u) / 60u;
+    vs_fill(fb, 0, 0, VS_W, VS_H, VS_WHITE);
+    vs_text_centred(fb, 44, 3, VS_BLACK, "Adding Photos");
+    vs_fill(fb, 40, 96, 240, 16, VS_GREY);
+    vs_fill(fb, 42, 98, 236, 12, VS_WHITE);
+    vs_fill(fb, 42, 98, (int)w, 12, VS_BLUE);
+    p = vs_num(line, num);
+    *p++ = ' '; *p++ = 'o'; *p++ = 'f'; *p++ = ' ';
+    vs_num(p, den);
+    vs_text_centred(fb, 124, 2, VS_GREY, line);
+    if (secs_left) {
+        if (mins < 1u) {
+            vs_text_centred(fb, 160, 2, VS_BLACK, "Less than a minute left");
+        } else {
+            p = line;
+            for (s = "About "; *s; s++) *p++ = *s;
+            p = vs_num(p, mins);
+            for (s = mins == 1u ? " minute left" : " minutes left"; *s; s++) *p++ = *s;
+            *p = 0;
+            vs_text_centred(fb, 160, 2, VS_BLACK, line);
+        }
+    }
+    vs_text_centred(fb, 204, 2, VS_GREY, "Slide Hold to finish later");
 }
 
 /* A notice in place of the progress screen: the title, up to three lines (NULL or empty ones

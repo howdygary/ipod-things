@@ -126,4 +126,18 @@ void fw_art_load(void *music_library);
 #define FW_TRACK_HAS_ART  0x40u
 #define FW_TRACK_DBID     0x108u
 
+/* Photos (this experiment's disassembly; PHOTOS.md, "How"). The loader 0xb4a64 loads
+ * Photos\Photo Database (relative to the top of the drive, as iTunes keeps it) with 0xa2458(lib,
+ * 0, path) at 0xb4b38, before the ArtworkDB and the iTunesDB parse: kind 0 keeps the photo library
+ * at lib + 0xd0c. 0xa2458 first unloads the one there (0x91208, which zeroes the pointer), then opens
+ * the file, parses it with the ArtworkDB's parser 0xafd5c and returns 1; on a failure the pointer
+ * stays 0 (no photos). */
+int fw_photo_load(void *music_library, int kind, const char *path);
+#define FW_LIB_PHOTO      0xd0cu
+
+/* The Hold switch: GPIOA's input, bit 5, active low (Rockbox button-clickwheel.c; RetailOS reads
+ * it there at start and then on its interrupt). Reading it has no side effect. */
+#define FW_GPIOA_IN       (*(volatile uint32_t *)0x6000d030u)
+#define FW_HOLD_BIT       0x20u
+
 #endif

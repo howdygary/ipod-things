@@ -421,7 +421,8 @@ static void test_report(void)
     assert(vs_text_width(VS_NOTICE_TITLE, 3) <= VS_W && vs_text_width(VS_NOTICE_HINT, 2) <= VS_W);
     if (getenv("VSYNC_REPORT_TXT")) {                /* a look at it: VSYNC_REPORT_TXT=out.txt */
         FILE *f = fopen(getenv("VSYNC_REPORT_TXT"), "wb");
-        in = (struct vs_report){ VS_OUT_SYNCED, 0, &r, 0, &art, 12, 1, 2, { "/Music/A/B/01 x.mp3", "/Music/A/B/02 y.m4a" } };
+        in = (struct vs_report){ VS_OUT_SYNCED, 0, &r, 0, &art, 12, 1, 2, { "/Music/A/B/01 x.mp3", "/Music/A/B/02 y.m4a" },
+                                 VS_MUSIC_REPORTED, 0, NULL };
         memset(&r, 0, sizeof r);
         r.flacs = 1234; r.added = 10; r.tracks = 1300; r.skipped = 2; r.wrote = 1;
         fwrite(text, 1, vs_report_text(text, sizeof text, &in), f);
@@ -451,6 +452,142 @@ static void test_report(void)
     printf("PASS sync report and notice\n");
 }
 
+static void dump_ppm(const char *env, const uint16_t *fb)
+{
+    FILE *f;
+    if (!getenv(env) || !(f = fopen(getenv(env), "wb"))) return;
+    fprintf(f, "P6 %d %d 255\n", VS_W, VS_H);
+    for (size_t i = 0; i < VS_W * VS_H; i++) {
+        uint16_t p = fb[i];
+        fputc((p >> 11) << 3, f); fputc(((p >> 5) & 63) << 2, f); fputc((p & 31) << 3, f);
+    }
+    fclose(f);
+}
+
+/* The photo step's part of the report and the notice (vphoto.c's results). */
+static void test_photo_report(void)
+{
+    static char text[VS_REPORT_MAX];
+    char lines[3][VS_NOTICE_LINE];
+    struct ls_result r;
+    struct art_result art;
+    struct vp_result p;
+    struct vs_report in;
+    uint32_t n;
+
+    memset(&r, 0, sizeof r);
+    memset(&art, 0, sizeof art);
+    memset(&p, 0, sizeof p);
+    memset(&in, 0, sizeof in);
+    p.photos = 34; p.added = 26; p.moved = 2; p.removed = 1; p.library = 29; p.ours = 29; p.albums = 8; p.wrote = 1;
+    p.postponed = 4; p.held = 1; p.decoded = 26; p.decode_usec = 61234;
+    p.skipped[VP_SKIP_HEIC] = 3; p.skipped[VP_SKIP_PNG] = 1; p.skipped[VP_SKIP_DAMAGED] = 1;
+    p.names = 3;
+    snprintf(p.name[0], VP_NAME, "Trips/IMG_0001.HEIC"); p.reason[0] = VP_SKIP_HEIC;
+    snprintf(p.name[1], VP_NAME, "Trips/IMG_0002.HEIC"); p.reason[1] = VP_SKIP_HEIC;
+    snprintf(p.name[2], VP_NAME, "Screenshot.png"); p.reason[2] = VP_SKIP_PNG;
+    in.music = VS_MUSIC_SAME; in.photo = &p; in.photo_rc = 0; in.art_rc = 1;
+    n = vs_report_text(text, sizeof text, &in);
+    assert(n == strlen(text) && n < VS_REPORT_MAX);
+    for (uint32_t i = 0; i < n; i++) if (text[i] == '\n') assert(i && text[i - 1] == '\r');
+    assert(!strncmp(text, "GaryOS sync report\r\n==================\r\n", 40));
+    assert(strstr(text, "\r\nMusic\r\n-----\r\nNo changes since the last sync.\r\n"));
+    assert(strstr(text, "\r\nPhotos\r\n------\r\nResult: Photo Library updated.\r\n"));
+    assert(strstr(text, "Photos (JPEG files) in the Photos folder: 34\r\n"));
+    assert(strstr(text, "Changes: 26 added, 0 updated, 2 moved or renamed, 1 removed\r\n"));
+    assert(strstr(text, "In the Photo Library: 29 photos in 8 albums\r\n"));
+    assert(strstr(text, "Left for later: 4 photos, because Hold was on."));
+    assert(strstr(text, "- 3 HEIC photos (iPhone's High Efficiency format).\r\n"));
+    assert(strstr(text, "- 1 PNG image (screenshots and the like).\r\n"));
+    assert(strstr(text, "- 1 photo could not be read (damaged, or a copy cut short).\r\n  The iPod shows baseline JPEG"));
+    assert(strstr(text, "  The first of them:\r\n    Trips/IMG_0001.HEIC (HEIC)\r\n") && strstr(text, "    Screenshot.png (PNG)\r\n"));
+    assert(strstr(text, "\r\n    and 2 more\r\n"));
+    {
+        const char *a = strstr(text, "Export them as JPEG");             /* the advice once */
+        assert(a && !strstr(a + 1, "Export them as JPEG"));
+    }
+    assert(strstr(text, "Details: photos 0, decoded 26 in 61 ms\r\n"));
+    assert(vs_report_notice(&in, lines));
+    assert(!strcmp(lines[0], "5 photos not added") && !strcmp(lines[1], "4 photos left for later") && !lines[2][0]);
+    assert(!strcmp(vs_report_title(&in, lines), "Photo Sync"));
+    for (int k = 0; k < 2; k++) notice_fits(lines[k]);
+
+    /* HEIC alone says so; nothing left out and nothing postponed: no notice */
+    p.skipped[VP_SKIP_PNG] = p.skipped[VP_SKIP_DAMAGED] = 0; p.postponed = 0;
+    assert(vs_report_notice(&in, lines) && !strcmp(lines[0], "3 HEIC photos not added") && !lines[1][0]);
+    notice_fits(lines[0]);
+    p.skipped[VP_SKIP_HEIC] = 0; p.names = 0;
+    assert(!vs_report_notice(&in, lines));
+    vs_report_text(text, sizeof text, &in);
+    assert(strstr(text, "- nothing: every photo in Photos is in the Photo Library."));
+
+    /* no Music folder; a photo step that failed */
+    in.music = VS_MUSIC_NONE; in.photo_rc = -1;
+    snprintf(p.msg, sizeof p.msg, "can't write the thumbnails");
+    vs_report_text(text, sizeof text, &in);
+    assert(strstr(text, "\r\nMusic\r\n-----\r\nThere is no Music folder.\r\n"));
+    assert(strstr(text, "Result: Photo Library NOT updated: can't write the thumbnails."));
+    assert(vs_report_notice(&in, lines) && !strcmp(lines[0], "Photo Library not updated") && !lines[1][0]);
+    in.photo_rc = 2;
+    assert(vs_report_notice(&in, lines) && !strcmp(lines[1], "Not enough memory"));
+    vs_report_text(text, sizeof text, &in);
+    assert(strstr(text, "NOT updated: there was not enough free memory."));
+
+    /* music and photos together: music's lines first, the title for both */
+    memset(&p, 0, sizeof p);
+    p.photos = 3; p.added = 2; p.library = 2; p.ours = 2; p.albums = 1; p.wrote = 1; p.skipped[VP_SKIP_HEIC] = 1;
+    r.flacs = 40; r.added = 5; r.tracks = 40; r.wrote = 1;
+    in.music = VS_MUSIC_REPORTED; in.photo_rc = 0; in.outcome = VS_OUT_SYNCED; in.r = &r; in.art = &art; in.flacs = 12;
+    n = vs_report_text(text, sizeof text, &in);
+    assert(strstr(text, "Result: library updated.\r\n") && strstr(text, "Result: Photo Library updated.\r\n"));
+    assert(strstr(text, "- 12 FLAC files.") && strstr(text, "- 1 HEIC photo (iPhone"));
+    assert(vs_report_notice(&in, lines));
+    assert(!strcmp(lines[0], "12 FLAC files not added") && !strcmp(lines[1], "1 HEIC photo not added"));
+    assert(!strcmp(vs_report_title(&in, lines), "GaryOS Sync"));
+    notice_fits("GaryOS Sync");
+    notice_fits("Photo Sync");
+    assert(vs_text_width("GaryOS Sync", 3) <= VS_W && vs_text_width("Photo Sync", 3) <= VS_W);
+    in.photo = NULL;                                 /* without photos: the music report as it always was */
+    vs_report_text(text, sizeof text, &in);
+    assert(!strncmp(text, "GaryOS music sync report\r\n", 26) && !strstr(text, "Photos"));
+    in.photo = &p;
+
+    /* the longest report: every music and photo line, with long names, fits */
+    r.skipped = 900; r.playlists = 64; snprintf(r.msg, sizeof r.msg, "%95s", "x");
+    in.others = 7; in.names = VS_REPORT_NAMES;
+    for (int k = 0; k < VS_REPORT_NAMES; k++) in.name[k] = "/Music/A very long artist name/A very long album name/01 A very long title.mp3";
+    art.albums = 9999; art.failed = 9; art.none = 9; in.art_rc = 0; snprintf(art.msg, sizeof art.msg, "%63s", "y");
+    for (int k = 0; k < VP_SKIP_N; k++) p.skipped[k] = 9999;
+    p.names = VP_NAMES; p.postponed = 9999; snprintf(p.msg, sizeof p.msg, "%63s", "z");
+    for (int k = 0; k < VP_NAMES; k++) memset(p.name[k], 'n', VP_NAME - 1), p.name[k][VP_NAME - 1] = 0;
+    n = vs_report_text(text, sizeof text, &in);
+    assert(n == strlen(text) && n + 1 < VS_REPORT_MAX && strstr(text, "Details: photos 0"));
+
+    {
+        /* the photo progress screen: in bounds, its texts in the font */
+        static uint16_t fb[VS_W * VS_H + 64];
+        static const char *const texts[] = { "Adding Photos", "Slide Hold to finish later", "Less than a minute left",
+                                               "About 12 minutes left", "About 1 minute left", "Photo Library not updated",
+                                               "photos left for later", "HEIC photos not added" };
+        for (size_t k = 0; k < sizeof texts / sizeof texts[0]; k++) {
+            for (const char *c = texts[k]; *c; c++) assert(strchr(vs_chars, *c));
+            assert(vs_text_width(texts[k], k ? 2 : 3) <= VS_W);
+        }
+        for (size_t i = 0; i < sizeof fb / sizeof fb[0]; i++) fb[i] = 0x1234;
+        vs_draw_photos(fb, 12, 340, 25 * 60);
+        for (size_t i = VS_W * VS_H; i < sizeof fb / sizeof fb[0]; i++) assert(fb[i] == 0x1234);
+        for (size_t i = 0; i < VS_W * VS_H; i++) assert(fb[i] != 0x1234);
+        dump_ppm("VSYNC_PHOTOS_PPM", fb);
+        vs_draw_photos(fb, 0, 3, 0);                 /* no estimate yet: no line for it */
+        {
+            const char *const l[3] = { "12 HEIC photos not added", "4 photos left for later", "" };
+            vs_draw_notice(fb, "Photo Sync", l, VS_NOTICE_HINT);
+            dump_ppm("VSYNC_PHOTO_NOTICE_PPM", fb);
+        }
+    }
+    printf("PASS photo report, notice and progress\n");
+}
+
 int main(void)
 {
     test_locations();
@@ -459,6 +596,7 @@ int main(void)
     test_sort();
     test_screen();
     test_report();
+    test_photo_report();
     test_seed();
     return 0;
 }

@@ -102,8 +102,8 @@ echo "f7b7670bafd1d6ac45effa00b4d314550c030218a953468cfc6057d6d80e6ea7  package-
 
 Build from the tested sources, commit `fa47102` (branch `howdygary-ipod-video-hardware-toolkit`):
 that is the build installed on the owner's iPod, GaryOS without album art. This branch's own
-`build.mjs` builds GaryOS with album art, the sync report and playlists (`11cbde3f…`) from a pinned
-copy of foldersync (see the sync README, and section 8 to put it over the installed build); an
+`build.mjs` builds GaryOS with album art, the sync report, playlists and photos (`da3dbee0…`) from a
+pinned copy of foldersync (see the sync README, and section 8 to put it over the installed build); an
 older checkout whose foldersync came from RevisionOS v1.80.0 gave `178bc0da…` instead, which was
 never tested. Don't install that.
 
@@ -228,10 +228,15 @@ now matches the plan's result.`
   them, for example `node copy-music.mjs /Volumes/NAS/Music /Volumes/IPOD/Music`.
 - Eject in Finder before unplugging: the sync runs then, showing "Updating Library" if it takes a
   while.
-- With the build of section 8 (`11cbde3f…`): album art shows in Now Playing; `.m3u` files in a
+- With the build of section 8 (`da3dbee0…`): album art shows in Now Playing; `.m3u` files in a
   `Playlists` folder at the top of the drive become playlists; after a sync that left songs out
   (FLAC, unreadable files) the screen says so for 4 s, and `GaryOS Sync Report.txt` at the top of
   the drive says what the last sync did.
+- With that build, JPEG photos copied into a `Photos` folder at the top of the drive show in Photos
+  after ejecting, each folder there an album; slide Hold on to stop a long import (the rest follow
+  at the next start). HEIC and PNG need converting: `copy-photos.mjs`, for example
+  `node copy-photos.mjs ~/Pictures/Export /Volumes/IPOD/Photos` (the sync's
+  [PHOTOS.md](../ipod-video-sync/PHOTOS.md)). Leave `Photo Database` and `Thumbs` in it alone.
 - Never use Finder's Restore, Update or Sync on it: a restore erases the iPod and brings back the
   Mac format and Apple's firmware.
 
@@ -259,9 +264,9 @@ Build the new one from this branch, `howdygary-ipod-update` (its foldersync is p
 checkout gives the same bytes only if the sync folder is unchanged):
 
 ```sh
-new=11cbde3f4a22a205a911120175b08fe7238a4de609ada5827926c7407d172476
+new=da3dbee0e6dce6c7112e58bde0c057dcb09ef48d61b4aef435fa1b1c629787b9
 node "$repo/source/firmware/experiments/ipod-video-sync/build.mjs" --input "$fw/package-13.osos.bin" --output-dir "$fw/build-new"
-shasum -a 256 "$fw/build-new/osos-vsync.bin"   # 11cbde3f…2476, 7,727,104 bytes
+shasum -a 256 "$fw/build-new/osos-vsync.bin"   # da3dbee0…87b9, 7,770,112 bytes
 ```
 
 Then Disk Mode, agent paused, volume unmounted: a fresh backup of the head (the iPod has written
@@ -280,8 +285,12 @@ Rehearsed, not yet done on the iPod: from a full-size copy of the owner's head a
 (`garyos-plan/after.img`), `82bcfc6a…` to `11cbde3f…` is one in-place stage of 326 sectors, and
 `--restore` puts `82bcfc6a…` back byte for byte. The same plan on a 4 GiB emulator drive made from
 that head boots with About `1.3 GaryOS`, album art, the sync report and notice, and playlists (see
-the sync README). Undo the upgrade with its plan and `--restore`; to go back to Apple's 1.3 after
-that, section 7.
+the sync README). To `da3dbee0…` (with photos) it is one in-place stage of 385 sectors, written and
+read back as planned on such a copy, with `--restore` again giving back `82bcfc6a…`'s head byte for
+byte; on the 4 GiB drive, after `82bcfc6a…` had synced generic songs, the upgraded build kept them,
+made their album art, added the photos copied into `Photos`, and showed About `1.3 GaryOS` with
+the songs and photos counted. Undo the upgrade with its plan and `--restore`; to go back to
+Apple's 1.3 after that, section 7.
 
 ## Private files
 

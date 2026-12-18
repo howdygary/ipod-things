@@ -97,7 +97,7 @@ test('the pinned foldersync copy matches its hashes, and a changed, extra or mis
 
 test("the build report's source list covers the firmware sources and the pinned copy, not tests or host programs", () => {
     const sources = sourceManifest();
-    for (const name of ['vsync.c', 'vstream.c', 'vart.c', 'rt.c', 'fw13.h', 'foldersync/libsync.c', 'foldersync/audio_tags.h', 'foldersync/rbjpeg.c']) {
+    for (const name of ['vsync.c', 'vstream.c', 'vart.c', 'vphoto.c', 'vphoto.h', 'rt.c', 'fw13.h', 'foldersync/libsync.c', 'foldersync/audio_tags.h', 'foldersync/rbjpeg.c']) {
         assert.equal(sources[name], sha256(fs.readFileSync(path.join(here, name))), name);
     }
     assert(!Object.keys(sources).some(name => /\.test\.c$|^host\//.test(name)));

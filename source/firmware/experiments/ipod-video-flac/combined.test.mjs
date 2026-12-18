@@ -54,8 +54,9 @@ test('optional combined build keeps the default hash and links one guarded sync/
                     sha256(fs.readFileSync(path.join(here, 'source-probe.c'))));
                 assert(fs.statSync(path.join(output, 'vsync.map')).size > 0);
             } else {
+                // the default GaryOS (music sync, album art and photos), unchanged by the FLAC option
                 assert.equal(report.outputSha256,
-                    '11cbde3f4a22a205a911120175b08fe7238a4de609ada5827926c7407d172476');
+                    'da3dbee0e6dce6c7112e58bde0c057dcb09ef48d61b4aef435fa1b1c629787b9');
                 assert(!report.symbols.flac_source_factory && !report.features);
             }
         }
