@@ -138,7 +138,7 @@ candidate OSOS SHA-256 is
 ## Local checks
 
 ```powershell
-node --test .\source\firmware\experiments\ipod-video-marker\build.test.mjs .\source\firmware\experiments\ipod-video-marker\virtual-disk.test.mjs
+node --test .\source\firmware\experiments\ipod-video-marker\build.test.mjs .\source\firmware\experiments\ipod-video-marker\virtual-disk.test.mjs .\source\firmware\experiments\ipod-video-marker\drive-2048.test.mjs
 clang -std=c11 -O2 -Wall -Wextra -Werror .\source\firmware\experiments\ipod-video-marker\marker.c .\source\firmware\experiments\ipod-video-marker\marker.test.c -o C:\Private\marker-test.exe
 & C:\Private\marker-test.exe
 clang -std=c11 -O2 -Wall -Wextra -Werror .\source\firmware\experiments\ipod-video-marker\file-marker.c .\source\firmware\experiments\ipod-video-marker\file-marker.test.c -o C:\Private\file-marker-test.exe
@@ -155,7 +155,9 @@ inputs/calls/padding/overflow, write boundaries, the BL encoding, exact
 call. File tests additionally exercise one load per boot, reentrancy, fallback,
 error cleanup, EOF, and text limits; each scenario runs in a separate process
 to model a cold cache. Virtual-drive tests cover in-place replacement, growth,
-and refusal of unexpected baselines and unsafe layouts.
+and refusal of unexpected baselines and unsafe layouts, on 512- and 2048-byte
+drives; `drive-2048` tests cover its partition table, image layout, FAT32
+volume, hibernation slot and refusals.
 
 ## Emulator test
 
@@ -167,6 +169,11 @@ commit, `tools/ipod-machine/src/hw/usbbus.rs` uses Unix-domain sockets and does
 not compile on Windows. [`emulator-windows.patch`](emulator-windows.patch),
 applied with `git apply` in the emulator clone, makes `Link::listen` return
 `Unsupported` on non-Unix; it only affects the optional `--usb-socket=` feature.
+[`emulator-2048.patch`](emulator-2048.patch) lets `put-files` and
+`--osos-from-disk` find drives that count in 2048-byte sectors, as a 5.5G's do;
+[`drive-2048.mjs`](drive-2048.mjs) builds one from a make-disk drive. Firmware
+1.3 uses 2048-byte sectors only on 5.5G hardware, so such a drive boots only
+with `--rdval=0x4001591c=0x000b0011` (see the music sync's README).
 
 ```powershell
 ipod-boot make-nor --model A002 --serial DEMODEMO001 --guid 000A270000000001 C:\Private\lab\synthetic-nor.bin
@@ -188,8 +195,8 @@ wheel script, in simulated time, picks English, moves four rows with one
 ```
 
 `virtual-disk.mjs` edits a **copy** of an emulator drive image, never a device.
-It requires the drive's OSOS to match the package-13 baseline and its checksums
-to reproduce. M1a is replaced in place; for M1b it moves `rsrc` and `aupd` by
+It works in the drive's logical sectors (512 or 2048 bytes) and requires the
+drive's OSOS to match the package-13 baseline and its checksums to reproduce. M1a is replaced in place; for M1b it moves `rsrc` and `aupd` by
 `0x600` and grows partition 0 by three sectors, only into verified-empty space
 before the data partition. It then reads every image back. `--inspect FILE`
 reports a drive image's or disk dump's layout, OSOS identity, and spare room

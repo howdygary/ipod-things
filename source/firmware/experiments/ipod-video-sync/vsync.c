@@ -5,10 +5,13 @@
  * below) adds the new MP3, AAC and Apple Lossless files under Music, updates changed ones and
  * drops deleted ones. Tracks iTunes put in iPod_Control\Music stay as they are.
  *
- * Three words of Apple's code change (build.mjs checks each one first):
+ * Six words of Apple's code change (build.mjs checks each one first):
  *   0x0b4bd4  bl 0xaf930 (parse iTunesDB) -> vs_parse_hook: sync, then the parse
  *   0x117aa0  bl 0x119fbc (track location) -> vs_loc_db_hook: keep long locations whole
  *   0x0b78b8  first word of the path builder -> b vs_loc_path_hook (its full replacement)
+ *   0x27a2b0  first word of the FAT path resolver -> b vs_resolve_hook
+ *   0x1ed2d0  blne 0xb4a64 (reload after disk mode) -> vs_usb_hook: noted, then the loader
+ *   0x1e8a94  bl 0x9ee70 (About version text) -> vs_version_hook: "1.3 GaryOS"
  * No RevisionOS core, extension or folder is needed. */
 #include <stdarg.h>
 #include <stddef.h>
@@ -1265,4 +1268,12 @@ __attribute__((naked)) void vs_usb_hook(void)
         "pop {r0, r1, r2, lr}\n"
         "b fw_load_music_db\n"
         ".ltorg\n");
+}
+
+/* Settings > About shows "1.3 GaryOS", so an installed build is recognisable at a glance; a
+ * restored iPod shows "1.3" again. */
+void vs_version_hook(uint16_t *text)
+{
+    fw_version_format(text);
+    vs_mark_version(text, "1.3 GaryOS");
 }

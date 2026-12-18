@@ -48,7 +48,8 @@ of them can be regenerated below.
   verified on this unit.
 - The hard drive was replaced with a flash adapter of roughly 128 GB (model and
   exact capacity unknown).
-- Unknown: the installed firmware package (13, 20 or 25), logical sector size,
+- Unknown: the installed firmware package (13, 20 or 25), logical sector size
+  (expected 512 bytes: firmware 1.3 uses 2048 only on 5.5G hardware),
   Windows (FAT32/MBR) versus Mac (HFS+) format, partition layout, and whether
   Rockbox was ever installed.
 
@@ -107,7 +108,7 @@ tar -xf iPod_13.1.3.ipsw Firmware-13.6.3
 node -e "const fs=require('node:fs');fs.writeFileSync(process.argv[2],fs.readFileSync(process.argv[1]).subarray(0x4600,0x73a000),{flag:'wx'});" Firmware-13.6.3 package-13.osos.bin
 if ((Get-FileHash package-13.osos.bin).Hash -ne 'F7B7670BAFD1D6AC45EFFA00B4D314550C030218A953468CFC6057D6D80E6EA7') { throw 'Unexpected OSOS' }
 
-node --test "$d\build.test.mjs" "$d\virtual-disk.test.mjs"
+node --test "$d\build.test.mjs" "$d\virtual-disk.test.mjs" "$d\drive-2048.test.mjs"
 clang -std=c11 -O2 -Wall -Wextra -Werror "$d\marker.c" "$d\marker.test.c" -o marker-test.exe
 .\marker-test.exe; if ($LASTEXITCODE) { throw 'M1a native test failed' }
 clang -std=c11 -O2 -Wall -Wextra -Werror "$d\file-marker.c" "$d\file-marker.test.c" -o file-marker-test.exe
@@ -208,9 +209,11 @@ gap before the data partition. That is about 16 MB on a standard layout.
    - Linux: `lsblk -o NAME,VENDOR,MODEL,SIZE,LOG-SEC,PTTYPE,TRAN`
 
    Expect exactly one USB disk identifying as an Apple iPod, with MBR partitioning,
-   512-byte logical sectors, and two partitions. **Stop** if it uses a Mac layout,
-   has another sector size, or more than one disk could be the iPod; the tools
-   here assume 512-byte MBR layouts.
+   512-byte logical sectors, and two partitions. Firmware 1.3 takes the sector
+   size from the hardware: 512 bytes on a 5G, 2048 only on a 5.5G board (see the
+   music sync's README). **Stop** if it uses a Mac layout, has another sector size
+   (a 5.5G board, which runs package 25), or more than one disk could be the iPod;
+   the plans below assume 512-byte sectors.
 2. Write a small `dump-head.mjs` here, with tests, that:
    - takes a device (`\\.\PhysicalDriveN`, `/dev/rdiskN` or `/dev/sdX`) and a new
      output path outside the repository, refusing existing files;

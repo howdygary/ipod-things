@@ -23,10 +23,12 @@ test('branch reproduces the package-13 words the recipe expects', () => {
     assert.equal(branch(0x0b4bd4, 0x0af930), 0xebffeb55);
     assert.equal(branch(0x117aa0, 0x119fbc), 0xeb000945);
     assert.equal(branch(0x1ed2d0, 0x0b4a64, { cond: 1 }), 0x1bfb1de3);    // the loader's blne after USB
+    assert.equal(branch(0x1e8a94, 0x09ee70), 0xebfad8f5);                 // About's version formatter
     assert.equal(branch(0x0b78b8, 0x736a58, { link: false }) >>> 24, 0xea);
     assert.throws(() => branch(0, 0x2000008), /out of range/);
     assert.deepEqual(recipe.sites.map(site => site.hook),
-        ['vs_parse_hook', 'vs_loc_db_hook', 'vs_loc_path_hook', 'vs_resolve_hook', 'vs_usb_hook']);
+        ['vs_parse_hook', 'vs_loc_db_hook', 'vs_loc_path_hook', 'vs_resolve_hook', 'vs_usb_hook',
+            'vs_version_hook']);
 });
 
 test('only the patch sites change, keeping conditions; the payload sits at base, zero-padded', () => {

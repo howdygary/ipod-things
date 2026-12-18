@@ -35,6 +35,8 @@ When the music library loads (see [When it runs](#when-it-runs)):
 - Shows "Updating Library" with progress while a sync takes longer than 1.5 s.
 - Updates libraries of about 20,000 tracks in the 32 MB iPod's memory (the database stays on the
   drive; see [Memory and stack](#memory-and-stack)).
+- Shows `1.3 GaryOS` as the version in Settings > About, so an installed build can be told apart
+  at a glance; a restored iPod shows `1.3` again.
 
 ## When it runs
 
@@ -90,9 +92,10 @@ Playing as Apple's fonts draw them, and play when selected.
 | `0x0b78b8` | `push {r4, r5, r6, lr}`, first word of the path builder | `b vs_loc_path_hook`, a full replacement |
 | `0x27a2b0` | `push {r4-r7, lr}`, first word of the FAT path resolver | `b vs_resolve_hook`: during a sync, start at the deepest folder the sync knows; otherwise Apple's resolver |
 | `0x1ed2d0` | `blne 0xb4a64`, the loader after disk mode | `blne vs_usb_hook`: note the disk-mode session, then the loader |
+| `0x1e8a94` | `bl 0x9ee70`, the About screen's version text (its only caller) | `bl vs_version_hook`: Apple's text, then exactly `1.3` becomes `1.3 GaryOS` (the marker experiment's M1a) |
 
 `build.mjs` checks the image hash and each word before changing anything, and asserts that only
-these five words of Apple's image change. The payload (99,072 bytes, then 15,968 bytes of zeroed
+these six words of Apple's image change. The payload (99,216 bytes, then 15,976 bytes of zeroed
 `.bss`) goes at `0x736800`, the extended area iPod5.5Firm uses on real iPods (RAM Apple's code
 does not use, up to `0x7F8000`, below the 8 MB limit of the reset code); the firmware partition
 grows, as with iPod5.5Firm's extended patches.
@@ -287,6 +290,41 @@ song that stalled every time played once its folder's name was one character lon
 therefore checked with songs selected one at a time. AAC and Apple Lossless playback need a
 hardware test.
 
+## Sector size: 512 bytes on a 5G, 2048 on a 5.5G
+
+Firmware 1.3 takes its logical sector size from the hardware, not from the drive. `0x2657c8`
+returns 4 (2048-byte sectors) when the Gestalt ID (the boot handoff's `+0x84`, the NOR's `HwVr`,
+read by `0x265164`) has family `0xB` and revision `0x11` or more, and 1 (512 bytes) otherwise. The
+ATA device keeps it at `+0x18` (constructor `0x22846c`; block size `0x228348`), and the partition
+table, the FAT volume and the firmware images all count in it: `0xc6100` finds an image at
+partition + `devOffset` + one sector, and only when `devOffset` and the length are whole sectors.
+Apple's retail 5G NOR reads `HwVr` `0x000B0005`, so a 5G, the owner's PA002 included, uses 512-byte
+sectors. The 5G and 5.5G packages carry the same OS code: package 13's image offsets (`0x4400`,
+`0xc3a200`) work only at 512 bytes, and package 25's only at 2048, its OSOS padded to whole
+2048-byte sectors (package 13 plus 1,536 zero bytes, which this recipe refuses).
+
+Emulator (stock 1.3), Gestalt by drive:
+
+| Gestalt | 512-byte drive (5G layout) | 2048-byte drive (5.5G layout) |
+|---|---|---|
+| `0x000B0005` (5G) | starts, plays | stops after two reads (the data partition read at 512-byte LBA 32768) |
+| `0x000B0011` | stops after one read | starts; data partition at LBA 131072, `rsrc` at `devOffset + 0x800`; plays |
+
+On the 2048-byte drive this build passes the same six-boot suite as on the 512-byte one (first
+sync 113 ms against 102 ms, two added 55 ms against 52 ms, an unchanged start 4.9 ms with the
+database byte-identical; the iTunes track, the cut-short replace and the backup handled alike),
+Now Playing advances after the first and the incremental sync, and About shows `1.3 GaryOS`. The
+sync reads and writes through Apple's file layer and takes the start check's hints from Apple's
+volume object, so nothing in it counts sectors.
+
+To repeat it: `../ipod-video-marker/drive-2048.mjs --disk stock.img --output stock2048.img
+--hibernation` re-lays a make-disk drive as an iTunes-restored 5.5G's (partition 0 at LBA 63 and
+about 64 MiB, a boot page and hibernation image after `aupd`, FAT32 at 64 MiB with 2048-byte
+sectors); `../ipod-video-marker/emulator-2048.patch` lets `put-files` and `--osos-from-disk` find
+2048-byte drives; and `--rdval=0x4001591c=0x000b0011` gives RetailOS a 5.5G-class Gestalt. The
+emulator's own handoff writes `0x000B0005` for a 5G and `0x000B0010` (which its author notes was
+not measured) for a 5.5G, and both mean 512-byte sectors.
+
 ## Not done
 
 - Any hardware test, and the install method for this OSOS (the marker experiment's handoff
@@ -300,6 +338,8 @@ hardware test.
 - At 20,000 tracks the new database is not reread record by record (it does not fit); a checksum
   taken while writing and checked by `verify_stream()` would cover that at any size.
 - Album art (the ArtworkDB), playlists from `.m3u`, FLAC, and TV episodes.
+- A 5.5G: the same OS code, but this recipe accepts only package 13 (the 5.5G runs package 25),
+  and the 2048-byte drive is checked in the emulator only.
 - The date added comes from the drive's file times (no clock call yet).
 - Results are only in `vs_diag`, in RAM; a failed sync leaves the library as it was and says so
   nowhere on screen.

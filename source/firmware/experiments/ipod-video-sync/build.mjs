@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Guarded, local-only recipe for the iPod Video music folder sync (package-13 OSOS only). It
 // builds the payload, appends it after Apple's image in the extended area iPod5.5Firm uses
-// (0x736800 up to 0x7F8000) and changes three checked words of Apple's code. Output goes only to
+// (0x736800 up to 0x7F8000) and changes six checked words of Apple's code. Output goes only to
 // a fresh folder outside this worktree; Apple bytes never enter Git.
 //   node build.mjs --input package-13.osos.bin --output-dir OUT
 import assert from 'node:assert/strict';
@@ -34,6 +34,8 @@ export const recipe = Object.freeze({
         Object.freeze({ at: 0x27a2b0, kind: 'b', word: 0xe92d40f0, hook: 'vs_resolve_hook' }),
         // the library reload after disk mode (blne 0xb4a64): noted, then the loader
         Object.freeze({ at: 0x1ed2d0, kind: 'bl', cond: 1, original: 0x0b4a64, hook: 'vs_usb_hook' }),
+        // the About screen's call of the version formatter, its only caller: "1.3 GaryOS"
+        Object.freeze({ at: 0x1e8a94, kind: 'bl', original: 0x09ee70, hook: 'vs_version_hook' }),
     ]),
 });
 
@@ -53,6 +55,7 @@ export const fw13 = Object.freeze({
     fw_fat_drive: 0x27c444, fw_fat_root: 0x27aea8, fw_fat_component: 0x27c3b4,
     fw_fat_is_dot: 0x27b744, fw_fat_is_dotdot: 0x27b798, fw_fat_resolve_rest: 0x27a2b4,
     fw_load_music_db: 0x0b4a64, fw_disp_bind: 0x164878, fw_disp_dirty: 0x16492c, fw_disp_flush: 0x1650f8,
+    fw_version_format: 0x09ee70,
 });
 
 export function sha256(bytes) {

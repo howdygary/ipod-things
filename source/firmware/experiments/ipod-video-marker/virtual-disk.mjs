@@ -9,15 +9,21 @@ import { parseArgs } from 'node:util';
 import { recipe } from './build.mjs';
 
 const SECTOR = 512;
+// Partition entries count in the drive's logical sectors: 512 bytes on the emulator's own drives
+// and on a 5G, 2048 on a Windows-formatted 5.5G (firmware 1.3 picks the size from the hardware,
+// see drive-2048.mjs). The unit is the one that puts Apple's directory where partition 0 starts.
+const UNITS = [512, 2048];
 const DIRECTORY = 0x4200;
 const HEADERS = [0x200, 0x800, 0, 0x400, 0x1000];
+// Only these checksums reproduce: aupd is encrypted, a hibernation image has none.
+const CHECKSUMMED = new Set(['osos', 'rsrc']);
 const CHUNK = 1 << 20;
 const KNOWN_OSOS = new Map([
     [recipe.sha256, 'Apple iPod_13.1.3 (package 13): the baseline these recipes accept'],
     ['784ae3d5540fd2f89e8c947b93629e97f62a06dc311d9745aab143e4db6bb251',
         'Apple iPod_25.1.3 (package 25): package 13 plus 1,536 zero bytes; not accepted'],
 ]);
-const align = value => Math.ceil(value / SECTOR) * SECTOR;
+const alignTo = (value, unit) => Math.ceil(value / unit) * unit;
 const hex = value => `0x${value.toString(16)}`;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const additive = bytes => bytes.reduce((total, byte) => (total + byte) >>> 0, 0);
@@ -60,10 +66,13 @@ export function readLayout(disk) {
     const firmware = entry(0);
     assert(firmware.type === 0 && firmware.start > 0 && firmware.sectors > 0,
         'Partition 0 is not an Apple firmware partition');
+    const unit = UNITS.find(size => firmware.start * size + DIRECTORY + 4 <= disk.size &&
+        disk.read(firmware.start * size + DIRECTORY, 4).toString('latin1') === '!ATA');
+    assert(unit, 'No firmware directory in partition 0 with 512- or 2048-byte sectors');
     const nextStart = Math.min(...[1, 2, 3].map(entry).filter(part => part.sectors > 0)
-        .map(part => part.start), Math.floor(disk.size / SECTOR));
+        .map(part => part.start), Math.floor(disk.size / unit));
     assert(nextStart >= firmware.start + firmware.sectors, 'Partitions overlap');
-    const base = firmware.start * SECTOR;
+    const base = firmware.start * unit;
     const directory = disk.read(base + DIRECTORY, SECTOR);
     const images = [];
     for (let at = 0; at + 40 <= SECTOR; at += 40) {
@@ -81,21 +90,21 @@ export function readLayout(disk) {
     assert(images.length > 0 && images[0].tag === 'osos', 'Image 0 is not OSOS');
     assert.equal(images[0].entry, 0, 'OSOS already has an appended entry point');
     const osos = images[0];
-    const header = HEADERS.find(candidate => base + osos.devOffset + candidate + osos.length <= disk.size &&
+    const header = [...new Set([unit, ...HEADERS])].find(candidate =>
+        base + osos.devOffset + candidate + osos.length <= disk.size &&
         additive(disk.read(base + osos.devOffset + candidate, osos.length)) === osos.checksum);
     assert(header !== undefined, 'OSOS checksum does not reproduce at a known header offset');
     for (let index = 0; index < images.length; ++index) {
         const image = images[index];
         const end = image.devOffset + header + image.length;
-        assert(end <= (images[index + 1]?.devOffset ?? firmware.sectors * SECTOR),
+        assert(end <= (images[index + 1]?.devOffset ?? firmware.sectors * unit),
             `${image.tag} overlaps the next image or partition end`);
-        // Apple's encrypted updater checksum does not reproduce over the stored bytes.
-        if (image.tag !== 'aupd') {
+        if (CHECKSUMMED.has(image.tag)) {
             assert.equal(additive(disk.read(base + image.devOffset + header, image.length)),
                 image.checksum, `${image.tag} checksum does not reproduce`);
         }
     }
-    return { mbr, firmware, nextStart, base, directory, images, header };
+    return { mbr, unit, firmware, nextStart, base, directory, images, header };
 }
 
 /** Read-only summary of a drive image or a dump that starts at LBA 0. */
@@ -114,12 +123,13 @@ export function inspectLayout(disk) {
     } catch (error) {
         return { ...report, layoutUnderstood: false, problem: error.message };
     }
-    const { firmware, nextStart, base, images, header } = layout;
+    const { unit, firmware, nextStart, base, images, header } = layout;
     const osos = disk.read(base + images[0].devOffset + header, images[0].length);
     const last = images.at(-1);
     return {
         ...report,
         layoutUnderstood: true,
+        sectorSize: unit,
         header,
         images: images.map(({ tag, devOffset, length, entry }) =>
             ({ tag, devOffset: hex(devOffset), length: hex(length), entryOffset: hex(entry) })),
@@ -129,7 +139,7 @@ export function inspectLayout(disk) {
             identity: KNOWN_OSOS.get(sha256(osos)) ?? 'Unknown: not a baseline these recipes accept',
         },
         // M1b needs 1,536 bytes here, or a grown partition 0 using the empty sectors below.
-        slackBytesInFirmwarePartition: firmware.sectors * SECTOR - (last.devOffset + header + last.length),
+        slackBytesInFirmwarePartition: firmware.sectors * unit - (last.devOffset + header + last.length),
         sectorsBeforeNextPartition: nextStart - firmware.start - firmware.sectors,
     };
 }
@@ -137,7 +147,8 @@ export function inspectLayout(disk) {
 export function replaceOsos(disk, patched, { expectedSha256 = recipe.sha256 } = {}) {
     assert(patched.length > 0 && patched.length <= 0x800000, 'Unexpected OSOS size');
     const layout = readLayout(disk);
-    const { firmware, base, images, header } = layout;
+    const { unit, firmware, base, images, header } = layout;
+    const align = value => alignTo(value, unit);
     const [osos, ...following] = images;
     const original = disk.read(base + osos.devOffset + header, osos.length);
     assert.equal(sha256(original), expectedSha256, 'Drive OSOS is not the expected baseline');
@@ -148,10 +159,10 @@ export function replaceOsos(disk, patched, { expectedSha256 = recipe.sha256 } = 
     const delta = following.length ? align(Math.max(0, ososEnd - following[0].devOffset)) : 0;
     const last = following.at(-1);
     const required = Math.max(ososEnd, last ? last.devOffset + delta + header + last.length : 0);
-    const sectors = Math.max(firmware.sectors, Math.ceil(required / SECTOR));
+    const sectors = Math.max(firmware.sectors, Math.ceil(required / unit));
     assert(firmware.start + sectors <= layout.nextStart, 'Grown firmware partition would overlap data');
     if (sectors > firmware.sectors) {
-        assert(disk.read(base + firmware.sectors * SECTOR, (sectors - firmware.sectors) * SECTOR)
+        assert(disk.read(base + firmware.sectors * unit, (sectors - firmware.sectors) * unit)
             .every(byte => byte === 0), 'Space after the firmware partition is not empty');
     }
 
@@ -189,6 +200,7 @@ export function replaceOsos(disk, patched, { expectedSha256 = recipe.sha256 } = 
             `${image.tag} content changed`);
     });
     return {
+        sectorSize: unit,
         header,
         oldOsosBytes: osos.length,
         newOsosBytes: patched.length,
@@ -220,7 +232,7 @@ function main() {
         try {
             const { size, read } = fileDisk(fd);
             console.log(JSON.stringify({
-                status: 'Read-only inspection; assumes 512-byte sectors', file,
+                status: 'Read-only inspection', file,
                 ...inspectLayout({ size, read }),
             }, null, 2));
         } finally {
@@ -255,8 +267,8 @@ function main() {
         const report = replaceOsos(disk, fs.readFileSync(osos), {
             expectedSha256: values['expected-osos-sha256'],
         });
-        const firmwareStart = disk.read(0, SECTOR).readUInt32LE(446 + 8) * SECTOR;
-        const firmwareEnd = firmwareStart + report.newFirmwareSectors * SECTOR;
+        const firmwareStart = disk.read(0, SECTOR).readUInt32LE(446 + 8) * report.sectorSize;
+        const firmwareEnd = firmwareStart + report.newFirmwareSectors * report.sectorSize;
         assert(writes.every(([start, end]) => end <= SECTOR || (start >= firmwareStart && end <= firmwareEnd)),
             'A write escaped the MBR and firmware partition');
         fs.fsyncSync(fd);
