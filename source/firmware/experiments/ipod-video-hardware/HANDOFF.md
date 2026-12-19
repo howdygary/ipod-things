@@ -231,3 +231,7 @@ iPod (Finder's brings back the Mac format) and may fail with a flash adapter.
   [`../ipod-video-ui/README.md`](../ipod-video-ui/README.md#hardware)) are tested in the emulator
   only: their speed, music playing alongside them and the half-width title bar are unproven on an
   iPod. Settings > Split Menu Off brings back Apple's main menu without reinstalling.
+- **2048** (`--ui games`,
+  [`../ipod-video-games/README.md`](../ipod-video-games/README.md#not-proven-on-hardware)) is tested
+  in the emulator only: the Previous and Next buttons, its speed and its first save on the iPod's
+  drive are unproven on an iPod.

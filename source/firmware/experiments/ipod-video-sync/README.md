@@ -18,8 +18,8 @@ without photos), tested in the emulator only; it installs over the running build
 [`copy-music.mjs`](#copying-a-library-copy-musicmjs) copies a library into `Music` as files the
 iPod plays, FLAC converted to Apple Lossless, and [`copy-photos.mjs`](PHOTOS.md#copying-photos-copy-photosmjs)
 photos into `Photos` as JPEGs it shows. With `--ui all` the build adds the iPod classic's split main
-menu and Cover Flow ([`../ipod-video-ui/README.md`](../ipod-video-ui/README.md)), and 2048, also
-tested in the emulator only.
+menu and Cover Flow ([`../ipod-video-ui/README.md`](../ipod-video-ui/README.md)), and 2048
+([`../ipod-video-games/README.md`](../ipod-video-games/README.md)), also tested in the emulator only.
 The separate [Video FLAC experiment](../ipod-video-flac/README.md) streams CD-quality FLAC
 through Apple's Music player to bit-exact raw DMA/FIFO output in the emulator. Physical sound
 remains unproven. Native playback and indexing are available only in the experimental
@@ -467,7 +467,7 @@ C:\Private\vsync-util-test.exe
 
 # The patched OSOS, from your own package-13 OSOS (see the marker experiment for extracting it)
 node "$exp\build.mjs" --input C:\Private\package-13.osos.bin --output-dir C:\Private\vsync-build
-# The same with the split main menu and Cover Flow (..\ipod-video-ui\README.md)
+# The same with the split main menu, Cover Flow and 2048 (..\ipod-video-ui, ..\ipod-video-games)
 node "$exp\build.mjs" --input C:\Private\package-13.osos.bin --output-dir C:\Private\vsync-build-ui --ui all
 
 # Host reference: sync a folder laid out like the iPod's drive (libsync, or the streaming update)

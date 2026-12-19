@@ -299,6 +299,12 @@ added to the build command, from branch `howdygary-garyos-split-menu-coverflow`:
 way, not yet done on the iPod: one in-place stage of 488 sectors, and `--restore` puts `82bcfc6a…`
 back byte for byte.
 
+2048 in Extras > Games ([`../ipod-video-games/README.md`](../ipod-video-games/README.md)) is the
+same build with `--ui games`, from branch `howdygary-garyos-2048`: `dd081d10…` (7,823,360 bytes).
+Rehearsed the same way, not yet done on the iPod: one in-place stage of 519 sectors, and `--restore`
+puts `82bcfc6a…` back byte for byte. On that branch `--ui split,coverflow` is still `b63cfa33…`;
+`--ui all` (`4ba15a64…`) has all three and is not rehearsed.
+
 ## Private files
 
 `~/ipod-backup` holds `ipod-head-apm.img` (the Mac-format start), `ipod-head-mbr.img` and
