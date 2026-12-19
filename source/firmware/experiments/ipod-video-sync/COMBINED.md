@@ -46,7 +46,7 @@ Built with LLVM-MinGW 20261020 (LLVM 23.1.4; its macOS universal release gives t
   - Each of them was rebuilt from its own branch, and so were the photos build `da3dbee0…` and the
     split menu's final `--ui all` `b63cfa33…` (from a clean archive of `4a6e984`). Each gives the
     same bytes again.
-  - The combined branch gave the first four too, at its FLAC merge before photos (`77ba9f0`).
+  - The combined branch gave the first four too, at its FLAC merge before photos (`474f3ca`).
 - **The other options change hash because every build now has photos.** Merging photos changed the
   hash of every option.
   - Every FLAC object (`flac-*.o`), every UI object (`ui-*.o`) and `vphoto.o` stayed byte for byte
@@ -55,7 +55,7 @@ Built with LLVM-MinGW 20261020 (LLVM 23.1.4; its macOS universal release gives t
     combine them.
 - **Later changes made since.**
   - The FLAC report's wording fix changes `--flac` builds only.
-  - The UI commits merged last (the Music slideshow, the Photos count, the flip card, the text fit), and 2048's fix that compiles the games' calls into the shared hooks only with `games` (`551866d`), leave `--ui games` as it was (`96f88473…`). `--ui split,coverflow` (`9ffb8a33…`) has every UI object of the split menu's own build `b63cfa33…`.
+  - The UI commits merged last (the Music slideshow, the Photos count, the flip card, the text fit), and 2048's fix that compiles the games' calls into the shared hooks only with `games` (`b0fdf10`), leave `--ui games` as it was (`96f88473…`). `--ui split,coverflow` (`9ffb8a33…`) has every UI object of the split menu's own build `b63cfa33…`.
 
 ## Hooked words
 
