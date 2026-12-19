@@ -84,37 +84,39 @@ struct type_record {                        /* a Type resource: font name (Str I
     uint8_t style, align, pad2[2];
 };
 
+/* The width of s in the gc's font, and in *fits how many of its characters fit `width` px: Apple's own measure
+ * (0xe1d38, with which its plain text draw 0x210744 aligns and cuts its texts), as coverflow_card.c measures. */
+static int text_width(void *gc, const char *s, int width, int *fits)
+{
+    char *g = (char *)gc;
+    const char *p;
+    int chars = 0, used = 0, n;
+    for (p = s; *p; p++)
+        chars += (*p & 0xc0) != 0x80;
+    n = fw_text_fit(*(void **)(g + 0x1c), s, chars, g + 0x20, (uint8_t)g[0x28], width, &used, 0);
+    if (fits)
+        *fits = n;
+    return used;
+}
+
 /* `s`, or its longest start that fits `width` with an ellipsis (in buf). */
 static const char *fit(void *gc, const char *s, int width, char *buf)
 {
     static const char ellipsis[] = "\xe2\x80\xa6";
-    int len = (int)strlen(s), lo = 0, hi, mid;
-    if (fw_gc_text_width(gc, s, 0x7fff, 0) <= width)
+    int room, n, k;
+    if (text_width(gc, s, 0x7fff, 0) <= width)
         return s;
-    if (len > TEXT_MAX - 4)
-        len = TEXT_MAX - 4;
-    hi = len;
-    while (lo < hi) {                       /* the longest start (whole characters) that fits */
-        mid = (lo + hi + 1) >> 1;
-        while (mid > 0 && (s[mid] & 0xc0) == 0x80)
-            mid--;
-        if (mid <= lo) {
-            hi = lo;
+    room = width - text_width(gc, ellipsis, 0x7fff, 0);
+    text_width(gc, s, room > 0 ? room : 0, &n);
+    for (k = 0; s[k] && k < TEXT_MAX - 4; k++)      /* the byte after the n-th character */
+        if ((s[k] & 0xc0) != 0x80 && n-- == 0)
             break;
-        }
-        memcpy(buf, s, (size_t)mid);
-        memcpy(buf + mid, ellipsis, sizeof ellipsis);
-        if (fw_gc_text_width(gc, buf, 0x7fff, 0) <= width)
-            lo = mid;
-        else
-            hi = mid - 1;
-    }
-    while (lo > 0 && (s[lo] & 0xc0) == 0x80)
-        lo--;
-    while (lo > 0 && s[lo - 1] == ' ')
-        lo--;
-    memcpy(buf, s, (size_t)lo);
-    memcpy(buf + lo, ellipsis, sizeof ellipsis);
+    while (k > 0 && (s[k] & 0xc0) == 0x80)
+        k--;
+    while (k > 0 && s[k - 1] == ' ')
+        k--;
+    memcpy(buf, s, (size_t)k);
+    memcpy(buf + k, ellipsis, sizeof ellipsis);
     return buf;
 }
 

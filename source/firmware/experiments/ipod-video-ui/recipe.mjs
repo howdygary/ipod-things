@@ -44,11 +44,11 @@ export const fw13ui = Object.freeze({
     fw_child_first: 0x17cda4, fw_child_next: 0x17cc8c, fw_child_end: 0x17cde4, fw_show_child: 0x1ae6d0,
     fw_apply_type: 0x21a168, fw_binding_free: 0x149e8c, fw_clock_row_draw: 0x1ab064,
     // the split pane's text in a gc of its own (this experiment's disassembly of the label's text draw
-    // 0x2438bc: the pen, the plain text draw, the width and the font's ascent and descent) and About's disk
+    // 0x2438bc: the pen, the plain text draw and the font's ascent and descent) and About's disk
     // capacity and free space in KB (0xa0308 and 0xa0328 call them for About)
     fw_gc_move: 0x211754, fw_gc_text: 0x21093c, fw_gc_ascent: 0x2551ec, fw_gc_descent: 0x255220,
-    fw_gc_text_width: 0x2115a4, fw_volume_kb: 0x0daf64, fw_volume_free_kb: 0x0d3ee0,
-    // the flip card's text widths: the characters of a text that fit a width, and their width (this
+    fw_volume_kb: 0x0daf64, fw_volume_free_kb: 0x0d3ee0,
+    // the pane's and the flip card's text widths: the characters of a text that fit a width, and their width (this
     // experiment's disassembly of the plain text draw 0x210744, which aligns and cuts its text with it)
     fw_text_fit: 0x0e1d38,
     // memory: the general allocator (not fw_malloc's context heap)
