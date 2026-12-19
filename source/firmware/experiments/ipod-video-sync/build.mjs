@@ -269,7 +269,7 @@ function build() {
         const includes = [source, ...ui.includes].flatMap(dir => ['-I', dir]);
         for (const { path: file, opt } of [...ui.sources, ...ui.generated.map(file => ({ path: out(file.name), opt: '-Oz' }))]) {
             const object = out(`ui-${path.basename(file, '.c')}.o`);
-            run('clang', [...cflags, ...includes, opt, '-c', file, '-o', object]);
+            run('clang', [...cflags, ...includes, ...ui.defines, opt, '-c', file, '-o', object]);
             uiObjects.push(object);
         }
     }
