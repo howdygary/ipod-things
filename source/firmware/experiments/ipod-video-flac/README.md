@@ -202,9 +202,12 @@ node source/firmware/experiments/ipod-video-sync/build.mjs --flac \
 The flag enables both playback and the scanner; there is no indexing-only build that publishes
 unplayable entries. Supported files under `Music` retain their `.flac` paths and tags while the
 database describes the bridge's decoded PCM length and WAV-native format. Compressed sizes
-remain the update/removal fingerprints. Validation decodes every frame before publishing a
-track; unsupported or damaged files are excluded and named in the sync report. This adds
-full-file work during initial indexing and changed-file scans; large-library timing is unproven.
+remain the update/removal fingerprints. Before publishing a track, indexing checks its metadata
+(format, length and limits) and decodes its first frame; files that fail are excluded and named in
+the sync report. A frame damaged later in the file is not read then: it reaches the native error
+path during playback, as in the damaged-final-frame case below (a host sync of a 10 s FLAC indexed
+it with its last byte changed and left it out with its first frame damaged). Indexing reads the
+metadata and the first frame of each new or changed file; large-library timing is unproven.
 Paths are limited to 235 UTF-8 bytes including `/Music`, conservatively reserving native
 drive-prefix space. The native kind record is physically compacted to its new string length:
 padding it without moving subsequent records caused Apple's real parser to reject the library.

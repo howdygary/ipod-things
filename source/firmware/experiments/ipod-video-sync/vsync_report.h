@@ -202,7 +202,7 @@ static void vr_music(struct vr_text *tt, const struct vs_report *in)
         vr_add(&t, "- ");
         vr_count(&t, r->skipped, "file", "files");
 #if defined(VS_NATIVE_FLAC) && VS_NATIVE_FLAC
-        vr_line(&t, " could not be read or is unsupported:");
+        vr_line(&t, r->skipped == 1 ? " could not be read or is unsupported:" : " could not be read or are unsupported:");
         vr_line(&t, "  Native FLAC needs stereo 16-bit 44100 Hz, a known decoded length <=2 GiB,");
         vr_line(&t, "  blocks <=4608 samples, frames <=32 KiB and metadata <=16 MiB.");
         vr_line(&t, "  FLAC paths are limited to 235 UTF-8 bytes including /Music/ (drive prefix reserved).");

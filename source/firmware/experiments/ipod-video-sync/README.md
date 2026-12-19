@@ -424,7 +424,8 @@ ArtworkDB to each of them: 0.23 s for 5,000 songs with art (see [Emulator result
 
 **Experimental native FLAC:** `build.mjs --flac` links the bounded decoder, native source
 bridge and FLAC indexing into this same payload. It accepts direct 16-bit stereo 44.1 kHz
-FLAC under `Music`, validates every frame before indexing and reports unsupported files.
+FLAC under `Music`, checks each file's metadata and first frame before indexing it and reports
+unsupported files (a frame damaged later reaches the player's error path).
 No host conversion or on-device WAV file is used. The default remains unchanged and excludes
 FLAC. First-sync FLAC and ordinary WAV both reach bit-exact raw native DMA/FIFO output in
 the emulator, but physical audio remains unproven. See the [FLAC experiment](../ipod-video-flac/README.md)
