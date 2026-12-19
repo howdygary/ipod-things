@@ -14,7 +14,10 @@ seeded the database, three generic tracks copied into `Music` were listed after 
 played. This folder now builds GaryOS with album art, a [sync report](#sync-report),
 [`.m3u` playlists](#playlists) and [photos from a folder](PHOTOS.md) (`da3dbee0…`; `11cbde3f…`
 without photos), tested in the emulator only; it installs over the running build in place
-([upgrading](../ipod-video-hardware/MACOS.md#8-upgrading-an-installed-build)).
+([upgrading](../ipod-video-hardware/MACOS.md#8-upgrading-an-installed-build)). With
+`--ui all --flac` it is the combined test build: the iPod classic's split main menu, Cover Flow,
+2048 and native FLAC too ([COMBINED.md](COMBINED.md),
+[checklist](../ipod-video-hardware/COMBINED-CHECKLIST.md)).
 [`copy-music.mjs`](#copying-a-library-copy-musicmjs) copies a library into `Music` as files the
 iPod plays, FLAC converted to Apple Lossless, and [`copy-photos.mjs`](PHOTOS.md#copying-photos-copy-photosmjs)
 photos into `Photos` as JPEGs it shows. With `--ui all` the build adds the iPod classic's split main
@@ -452,6 +455,11 @@ pinned copy.
 `--ui` adds GaryOS's UI features to the same payload, each with its own checked words; without it
 (or with `--ui none`) and without `--flac` the build is the sync with photos alone, `da3dbee0…`.
 `--ui games` adds 2048 to Extras > Games ([`../ipod-video-games`](../ipod-video-games/README.md)).
+Every option links into the same payload. [COMBINED.md](COMBINED.md) lists:
+- each option's hash;
+- every hooked word;
+- the memory map;
+- the emulator results of the test build `--ui all --flac`.
 
 On macOS, the host builds below use Apple's `clang` (Xcode Command Line Tools), which needs
 `-Wno-unknown-warning-option` for `-Wno-unused-but-set-global`; keep LLVM-MinGW first in `PATH` only

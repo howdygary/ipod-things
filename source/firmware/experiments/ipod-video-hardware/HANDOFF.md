@@ -194,9 +194,10 @@ Expected: About shows `1.3`.
 with a fresh dump (the iPod writes to its head after an install) and `make-plan.mjs` given the
 installed build and Apple's OSOS it was made from (`--installed-build`, `--stock-osos`). It accepts
 only that build on the iPod and plans in place only: no image moves and the partition table stays,
-326 sectors from `82bcfc6a…` to `11cbde3f…`, 385 to `da3dbee0…` (with photos). Its `--restore`
-goes back to the installed build; undo that first before the install's own Undo. Rehearsed on
-copies of the owner's head and in the emulator; not yet done on the iPod.
+326 sectors from `82bcfc6a…` to `11cbde3f…`, 385 to `da3dbee0…` (with photos), 792 to the
+combined test build `eb382ad7…` (`--ui all --flac`, [`COMBINED-CHECKLIST.md`](COMBINED-CHECKLIST.md)).
+Its `--restore` goes back to the installed build; undo that first before the install's own Undo.
+Rehearsed on copies of the owner's head and in the emulator; not yet done on the iPod.
 
 **Recovery** (checklist "If the iPod doesn't start"): reset, then Disk Mode (Select + Play/Pause at
 the Apple logo), connect, Undo. Disk Mode runs from the NOR flash, which nothing here writes; on the

@@ -231,6 +231,11 @@ before the listing cache, with the same results):
 The slideshow could not be checked: the emulator does not run the Broadcom video processor's
 compositing, and stock 1.3 shows black there too. It asks for format 1024, as full screen does.
 
+Every row was run again on the combined test build (`--ui all --flac`, [COMBINED.md](COMBINED.md)).
+Every count, thumbnail and screen of the photo step came out the same, and the photo step's times
+were within 0.3 %. With `--flac`, the music row's dummy FLAC file is reported as unreadable instead
+of "not added".
+
 ## Tests and lab
 
 ```sh

@@ -9,7 +9,9 @@ for the iPod Video (5th generation, package 13), built into GaryOS with `build.m
   Albums list open the albums as covers in perspective; Select flips a cover over to its songs.
 
 **Status: emulator only.** Nothing here has run on a real iPod. Every hooked word is checked against Apple's
-image before the build changes it, `--ui none` (the default) builds the sync alone byte for byte (`11cbde3f…`),
+image before the build changes it, `--ui none` (the default) builds GaryOS without the UI byte for byte
+(`11cbde3f…` on the split menu's own branch; `da3dbee0…` with photos in the combined build,
+[`COMBINED.md`](../ipod-video-sync/COMBINED.md)),
 and an upgrade from the build installed on the owner's iPod is one in-place stage (rehearsed on a copy of its
 firmware partition; see [Hardware](#hardware)). Apple's firmware bytes are never in this repository: the build
 copies Apple's stock View and Menu records out of the image you supply, into its output folder only.
@@ -181,9 +183,16 @@ frames), `uiart.test.c` (the album table and covers), `cfcard.test.c` (the card 
 `pane_music.test.c` (the slideshow against stand-ins for Apple's clock, heap, drive and backlight);
 `panedraw.test.c` (the pane's pixel work) runs on its own. Tests use synthetic data only.
 
-Builds from this folder with LLVM-MinGW 20261020: `--ui split,coverflow` `b63cfa33…` (7,804,928 bytes),
-`--ui split` `c988ffd3…`, `--ui coverflow` `4b2b2a4f…`; `--ui none` `11cbde3f…`; `--ui all`, with 2048,
-`4ba15a64…`.
+Builds from this folder with LLVM-MinGW 20261020, without photos (the split menu's and 2048's branches):
+`--ui split,coverflow` `b63cfa33…` (7,804,928 bytes), `--ui split` `c988ffd3…`, `--ui coverflow` `4b2b2a4f…`;
+`--ui none` `11cbde3f…`; `--ui all`, with 2048, `4ba15a64…`.
+
+In the combined build, every UI object is byte for byte the same, and photos are in every build:
+- `--ui all`: `0aeddf6a…`;
+- the test build `--ui all --flac`: `eb382ad7…`;
+- `--ui none`: `da3dbee0…`.
+
+See [`COMBINED.md`](../ipod-video-sync/COMBINED.md).
 
 ## Emulator results
 
@@ -229,6 +238,10 @@ UI's 14 among them. It was
 rehearsed on a full-size copy of the owner's disk start after the install: the written start is the plan's, and
 `--restore` puts the installed build back byte for byte ([`MACOS.md`](../ipod-video-hardware/MACOS.md) section
 8). Settings > Split Menu Off gives Apple's main menu without reinstalling.
+
+The combined test build `eb382ad7…` (`--ui all --flac`, with photos) is one in-place stage of 792 sectors,
+rehearsed the same way. It has one checklist for all its features:
+[`COMBINED-CHECKLIST.md`](../ipod-video-hardware/COMBINED-CHECKLIST.md).
 
 Estimates for the iPod (the emulator's times × 3.4 for drawing, × 4.4 for reading covers):
 

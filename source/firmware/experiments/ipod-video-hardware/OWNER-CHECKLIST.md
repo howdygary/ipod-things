@@ -17,7 +17,9 @@ copy of the backup, and about 15 minutes per part.
 checklist is the Windows way to do the same. A newer build (album art, a sync report, playlists,
 photos) goes over an installed one in place: [`MACOS.md`](MACOS.md) section 8 (on Windows, the
 same tools with `--disk N` in place of `--device`), also with the iPod classic's split main menu and
-Cover Flow ([`../ipod-video-ui/README.md`](../ipod-video-ui/README.md)).
+Cover Flow ([`../ipod-video-ui/README.md`](../ipod-video-ui/README.md)). The combined test build
+(split menu, Cover Flow, 2048 and native FLAC too) has its own checklist:
+[`COMBINED-CHECKLIST.md`](COMBINED-CHECKLIST.md).
 
 ## Part 1
 

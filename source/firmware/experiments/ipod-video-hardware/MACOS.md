@@ -260,14 +260,19 @@ that build, rebuilds what the stock firmware looked like, and plans only the sec
 inside the room the OSOS already has: it refuses a plan that would move an image or touch the
 partition table. Its `--restore` goes back to the installed build.
 
-Build the new one from this branch, `howdygary-ipod-update` (its foldersync is pinned, so a newer
-checkout gives the same bytes only if the sync folder is unchanged):
+Build the new one from this branch. Its foldersync is pinned, so a newer checkout gives the same
+bytes only if the sync folder is unchanged. Without options it is GaryOS with album art, the sync
+report, playlists and photos:
 
 ```sh
 new=da3dbee0e6dce6c7112e58bde0c057dcb09ef48d61b4aef435fa1b1c629787b9
 node "$repo/source/firmware/experiments/ipod-video-sync/build.mjs" --input "$fw/package-13.osos.bin" --output-dir "$fw/build-new"
 shasum -a 256 "$fw/build-new/osos-vsync.bin"   # da3dbee0…87b9, 7,770,112 bytes
 ```
+
+The combined test build is `--ui all --flac`. It adds the split main menu, Cover Flow, 2048 and
+native FLAC, and is `eb382ad7…`. Its one install, test and undo are a checklist of their
+own: [`COMBINED-CHECKLIST.md`](COMBINED-CHECKLIST.md).
 
 Then Disk Mode, agent paused, volume unmounted: a fresh backup of the head (the iPod has written
 to it since the install), the plan, the check, and, with the owner's approval of the plan, the write:
@@ -289,14 +294,13 @@ the sync README). To `da3dbee0…` (with photos) it is one in-place stage of 385
 read back as planned on such a copy, with `--restore` again giving back `82bcfc6a…`'s head byte for
 byte; on the 4 GiB drive, after `82bcfc6a…` had synced generic songs, the upgraded build kept them,
 made their album art, added the photos copied into `Photos`, and showed About `1.3 GaryOS` with
-the songs and photos counted. Undo the upgrade with its plan and `--restore`; to go back to
-Apple's 1.3 after that, section 7.
+the songs and photos counted.
 
-The iPod classic's split main menu and Cover Flow
-([`../ipod-video-ui/README.md`](../ipod-video-ui/README.md)) are the same build with `--ui all`
-added to the build command, from branch `howdygary-garyos-split-menu-coverflow`: `b63cfa33…`
-(7,804,928 bytes; put its full hash from the build's `report.json` in `new`). Rehearsed the same
-way, not yet done on the iPod: one in-place stage of 488 sectors, and `--restore` puts `82bcfc6a…`
+With `--ui all` added to the build command, the build also has the iPod classic's split main menu,
+Cover Flow and 2048 ([`../ipod-video-ui/README.md`](../ipod-video-ui/README.md)). From this branch
+that build is `0aeddf6a…`; put its full hash from the build's `report.json` in `new`. On the split
+menu's own branch, without photos, it is `b63cfa33…` (7,804,928 bytes). That build was rehearsed the
+same way, not yet on the iPod: one in-place stage of 488 sectors, and `--restore` puts `82bcfc6a…`
 back byte for byte.
 
 2048 in Extras > Games ([`../ipod-video-games/README.md`](../ipod-video-games/README.md)) is the
@@ -304,6 +308,15 @@ same build with `--ui games`, from branch `howdygary-garyos-2048`: `dd081d10…`
 Rehearsed the same way, not yet done on the iPod: one in-place stage of 519 sectors, and `--restore`
 puts `82bcfc6a…` back byte for byte. On that branch `--ui split,coverflow` is still `b63cfa33…`;
 `--ui all` (`4ba15a64…`) has all three and is not rehearsed.
+
+To the combined test build `eb382ad7…` it is one in-place stage of 792 sectors,
+written, read back and restored byte for byte the same way. On the 4 GiB drive the upgraded build:
+- kept `82bcfc6a…`'s songs and made their album art, even with nothing new on the drive;
+- added a FLAC and photos copied in after the upgrade;
+- showed About `1.3 GaryOS` with the songs and photos counted, and the split main menu
+  ([`../ipod-video-sync/COMBINED.md`](../ipod-video-sync/COMBINED.md)).
+
+Undo an upgrade with its plan and `--restore`; to go back to Apple's 1.3 after that, section 7.
 
 ## Private files
 

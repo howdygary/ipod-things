@@ -245,10 +245,11 @@ including the Disk Mode USB resets the double reads and read-backs absorbed, are
 Upgrades (`--installed-build`, `--stock-osos`), rehearsed from a full-size sparse copy of the owner's
 head after that install and on a 4 GiB emulator drive made from it: `82bcfc6a…` to the album art
 build `d3d91eb4…` is one in-place stage of 302 sectors, to `11cbde3f…` (album art, sync report,
-playlists) 326 sectors, and to `da3dbee0…` (photos too) 385; each wrote and read back as planned,
-`--restore` brought the installed head back byte for byte, and the upgraded drives boot in the
-emulator with About `1.3 GaryOS` and the new features working ([`MACOS.md`](MACOS.md) section 8,
-the sync README).
+playlists) 326 sectors, to `da3dbee0…` (photos too) 385, and to the combined test build
+`eb382ad7…` (`--ui all --flac`) 792. Each wrote and read back as planned, and
+`--restore` brought the installed head back byte for byte. The upgraded drives boot in the emulator
+with About `1.3 GaryOS` and the new features working ([`MACOS.md`](MACOS.md) section 8, the sync
+README, [`COMBINED-CHECKLIST.md`](COMBINED-CHECKLIST.md)).
 
 Emulator caveat (from the F2 report): the emulator's player sometimes stalls at 0:00 depending on
 where files sit on the drive and in memory, whatever the firmware. Here a moved FSInfo hint, a

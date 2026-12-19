@@ -4,10 +4,16 @@ Extras > Games lists **2048** after Apple's Brick, Music Quiz, Parachute and Sol
 and the game fills the screen; Quit goes back to the Games list. Music keeps playing. The game is
 compiled into the GaryOS payload: no eApp, no files on the drive besides its save.
 
-**Status: emulator only.** Built with `--ui games`: `dd081d10…` (7,823,360 bytes, LLVM-MinGW
-20261020); `--ui all` includes it (`4ba15a64…`, with the split menu and Cover Flow); without `--ui`,
-GaryOS is `11cbde3f…` as before, and builds without `games` are byte for byte those without this
-folder. Nothing here has run on an iPod yet (see [Not proven on hardware](#not-proven-on-hardware)).
+**Status: emulator only.** On the 2048 branch:
+- `--ui games` is `dd081d10…` (7,823,360 bytes, LLVM-MinGW 20261020);
+- `--ui all` includes it (`4ba15a64…`, with the split menu and Cover Flow);
+- without `--ui`, GaryOS is `11cbde3f…`;
+- builds without `games` are byte for byte those without this folder.
+
+Since photos joined every GaryOS build, the combined build's hashes, its test build
+(`--ui all --flac`) and the 2048 results on it are in [`COMBINED.md`](../ipod-video-sync/COMBINED.md).
+There, without `--ui`, GaryOS is the photos build `da3dbee0…`. Nothing here has run on an iPod yet
+(see [Not proven on hardware](#not-proven-on-hardware)).
 
 ## Playing
 
@@ -167,9 +173,10 @@ Cover Flow), except the Hold switch row and Brick and Menu in Paused under `--ui
 `bdb3a288…`: the same game before its rebase onto the UI branch's split menu and Cover Flow.
 
 Timing, from the build's `games_diag` counters (`--dump-words=ADDR:0x60`, the address in the build's
-symbols): a board frame draws in 5.7–6.1 ms and a dialog frame in 12.7–13.1 ms (the dimmed board); the
-emulator sends a frame in 0.2–1.2 ms. A move is 45 ms with one step, 67 ms with two and 98–99 ms
-with three: each step stays 30 ms on the screen (the UI task sleeps), then the frame with the new tile.
+symbols): a board frame draws in 5.7–6.1 ms and a dialog frame in 12.5–13.1 ms (the dimmed board); the
+emulator sends a frame in 0.2–1.2 ms. A move is 37 ms with one step (45 ms when it ends the game),
+67 ms with two and 98–100 ms with three: each step stays 30 ms on the screen (the UI task sleeps),
+then the frame with the new tile.
 On a real iPod the send takes longer (iPod5.5Firm measured 11–16 ms for Cover Flow's full frames on a
 5.5G), within the 30 ms of a step.
 
