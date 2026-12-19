@@ -12,7 +12,7 @@
  * settings and restarts it.
  *
  * Adapted from iPod5.5Firm patches/dark-mode/dark_mode.c (the switch and the restart) and
- * patches/album-artists/album_artists.c (the activated row, the labels) at 0.1.256 (TheFauxDreamer,
+ * patches/album-artists/album_artists.c (the activated row, the labels) at commit 43eda56 (TheFauxDreamer,
  * GPL-2.0-or-later), as GPL-3.0-only. Files are created as the sync creates them (Apple's read-write open
  * does not create one). */
 #include <stddef.h>

@@ -332,18 +332,36 @@ static void test_quad(void)
     guards_set();
     for (int i = CF_TOP * CF_W; i < CF_W * CF_H; i++)
         fb[i] = 0xffff;
-    assert(cf_draw_quad(fb, CF_TOP, CF_H, tex[5], CF_TEX, CF_COL, &p, 0, &top, &bottom) && top == 40 && bottom == 168);
+    assert(cf_draw_quad(fb, CF_TOP, CF_H, tex[5], CF_TEX, 0, CF_COL, &p, 0, &top, &bottom) && top == 40 && bottom == 168);
     for (int u = 0; u < CF_TEX; u++)
         for (int v = 0; v < CF_TEX; v++)
             assert(fb[(40 + v) * CF_W + 96 + u] == tex[5][u * CF_COL + v]);
     guards_check();
+    /* with its reflection, at rest: the middle cover as a frame of it alone draws it, pixel for pixel; without
+     * a framebuffer, the same rows and nothing drawn */
+    {
+        static uint16_t alone[CF_W * CF_H];
+        cf_motion m;
+        const uint16_t *only[ALBUMS] = { 0 };
+        cf_rest(&m, 1, 0);
+        only[0] = tex[5];
+        draw(&m, only, 0);
+        memcpy(alone, fb, sizeof alone);
+        for (int i = CF_TOP * CF_W; i < CF_W * CF_H; i++)
+            fb[i] = CF_BG;
+        assert(cf_draw_quad(0, CF_TOP, CF_H, tex[5], CF_TEX, CF_TEX / 2, CF_COL, &p, 0, &top, &bottom));
+        assert(top == 40 && bottom == 232 && fb[100 * CF_W + 160] == CF_BG);
+        assert(cf_draw_quad(fb, CF_TOP, CF_H, tex[5], CF_TEX, CF_TEX / 2, CF_COL, &p, 0, &top, &bottom));
+        assert(top == 40 && bottom == 232 && !memcmp(fb + CF_TOP * CF_W, alone + CF_TOP * CF_W, (CF_H - CF_TOP) * CF_W * 2));
+        guards_check();
+    }
     for (int step = 0; step <= 8; step++) {
         char name[32];
         cf_pose q = { 0, CF_MIDDLE_Z + step * (4375 * CF_ONE / 100 / 8), step * CF_QUARTER / 4 };   /* to z 116.25 */
         for (int i = CF_TOP * CF_W; i < CF_W * CF_H; i++)
             fb[i] = 0xffff;
         /* the card's middle from the cover's (row 103.5) down to row 155 (top 27): -18.57 units at z 116.25 */
-        int drawn = cf_draw_quad(fb, CF_TOP, CF_H, card, 256, 256, &q, -step * (1857 * CF_ONE / 100 / 8), &top, &bottom);
+        int drawn = cf_draw_quad(fb, CF_TOP, CF_H, card, 256, 0, 256, &q, -step * (1857 * CF_ONE / 100 / 8), &top, &bottom);
         guards_check();
         assert(drawn == (step != 4));      /* edge on at a quarter turn */
         if (step == 8) {                   /* its back, flat: 256 px, the texture's left on the left */

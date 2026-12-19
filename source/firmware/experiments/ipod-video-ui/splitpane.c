@@ -8,8 +8,9 @@
  * list's shadow. The timer runs, and the pane's images stay on Apple's heap, only while the main menu shows;
  * with Settings > Split Menu Off (Apple's main menu) none of it runs.
  *
- * Previews: Music and the other music rows (pane_music.c; a placeholder without it), Photos and Videos (none
- * on this iPod), Extras (an analogue clock and the date), Settings (the iPod's name, a storage bar, the free
+ * Previews: Music and the other music rows (pane_music.c; a placeholder without it), Photos (the number of
+ * photos About shows, or "No Photos"), Videos (none: GaryOS syncs no videos), Extras (an analogue clock and
+ * the date), Settings (the iPod's name, a storage bar, the free
  * space), Shuffle Songs (the name, the shuffle sign, the number of songs), Now Playing (Apple's cover of the
  * song, its title, artist and album). The pixel work is in panedraw.c.
  *
@@ -33,6 +34,7 @@ int memcmp(const void *a, const void *b, size_t n);
 #define SONG_COVER      0x63c7      /* 'Draw': the song's cover (a work surface) */
 #define IPOD_NAME       0x63f4      /* About's texts: the name, and 0x63f6 the free space */
 #define IPOD_FREE       0x63f6
+#define ABOUT_PHOTOS    0x63ca      /* About's number of photos (View 24540) */
 #define FONT_PODIUM     24124       /* Str: "Podium Sans" */
 #define DATE_STYLE      14          /* the language's short date ("Nov 4 2026"), as split-clock */
 #define FORMAT_SLOT     0x7c        /* the language manager's date format method (0x250c50) */
@@ -82,37 +84,39 @@ struct type_record {                        /* a Type resource: font name (Str I
     uint8_t style, align, pad2[2];
 };
 
+/* The width of s in the gc's font, and in *fits how many of its characters fit `width` px: Apple's own measure
+ * (0xe1d38, with which its plain text draw 0x210744 aligns and cuts its texts), as coverflow_card.c measures. */
+static int text_width(void *gc, const char *s, int width, int *fits)
+{
+    char *g = (char *)gc;
+    const char *p;
+    int chars = 0, used = 0, n;
+    for (p = s; *p; p++)
+        chars += (*p & 0xc0) != 0x80;
+    n = fw_text_fit(*(void **)(g + 0x1c), s, chars, g + 0x20, (uint8_t)g[0x28], width, &used, 0);
+    if (fits)
+        *fits = n;
+    return used;
+}
+
 /* `s`, or its longest start that fits `width` with an ellipsis (in buf). */
 static const char *fit(void *gc, const char *s, int width, char *buf)
 {
     static const char ellipsis[] = "\xe2\x80\xa6";
-    int len = (int)strlen(s), lo = 0, hi, mid;
-    if (fw_gc_text_width(gc, s, 0x7fff, 0) <= width)
+    int room, n, k;
+    if (text_width(gc, s, 0x7fff, 0) <= width)
         return s;
-    if (len > TEXT_MAX - 4)
-        len = TEXT_MAX - 4;
-    hi = len;
-    while (lo < hi) {                       /* the longest start (whole characters) that fits */
-        mid = (lo + hi + 1) >> 1;
-        while (mid > 0 && (s[mid] & 0xc0) == 0x80)
-            mid--;
-        if (mid <= lo) {
-            hi = lo;
+    room = width - text_width(gc, ellipsis, 0x7fff, 0);
+    text_width(gc, s, room > 0 ? room : 0, &n);
+    for (k = 0; s[k] && k < TEXT_MAX - 4; k++)      /* the byte after the n-th character */
+        if ((s[k] & 0xc0) != 0x80 && n-- == 0)
             break;
-        }
-        memcpy(buf, s, (size_t)mid);
-        memcpy(buf + mid, ellipsis, sizeof ellipsis);
-        if (fw_gc_text_width(gc, buf, 0x7fff, 0) <= width)
-            lo = mid;
-        else
-            hi = mid - 1;
-    }
-    while (lo > 0 && (s[lo] & 0xc0) == 0x80)
-        lo--;
-    while (lo > 0 && s[lo - 1] == ' ')
-        lo--;
-    memcpy(buf, s, (size_t)lo);
-    memcpy(buf + lo, ellipsis, sizeof ellipsis);
+    while (k > 0 && (s[k] & 0xc0) == 0x80)
+        k--;
+    while (k > 0 && s[k - 1] == ' ')
+        k--;
+    memcpy(buf, s, (size_t)k);
+    memcpy(buf + k, ellipsis, sizeof ellipsis);
     return buf;
 }
 
@@ -171,6 +175,19 @@ unsigned pane_song_count(void)
     return db ? *(uint32_t *)(db + FW_DB_TRACK_COUNT) : 0;
 }
 
+/* The number of photos as About writes it, or 0 without any: the photo library exists once Apple has loaded a
+ * Photo Database (at the start, and again when GaryOS's photo sync changed it). */
+static const char *photo_count(void)
+{
+    char *provider = FW_PROVIDER, *library;
+    const char *n;
+    if (!provider || !(library = fw_lib_resolve(*(void **)(provider + FW_PROVIDER_LIBRARY)))
+        || !*(void **)(library + FW_LIB_PHOTO))
+        return 0;
+    n = provider_text(FW_TAG_STR, ABOUT_PHOTOS);
+    return n && n[0] && (n[0] != '0' || n[1]) ? n : 0;
+}
+
 /* The time of day in seconds: the clock chip when the clock starts showing and each minute, the microsecond
  * timer in between; -1 if the chip has no date (iPod5.5Firm split-clock's test). */
 static int seconds_of_day(uint32_t now)
@@ -216,12 +233,22 @@ static uint32_t *song_cover(void)
 
 /* ---------------------------------------------------------------- previews */
 
-static void draw_empty(pane_image *im, int photo)
+static void draw_media(pane_image *im, int photo, const char *text)
 {
     int cy = im->h * 43 / 100;
     pane_gradient(im, 0, im->h, 0xf4f4f6, 0xd4d6da);
     pane_empty_icon(im, im->w / 2, cy, photo);
-    pane_text(im, photo ? "No Photos" : "No Videos", 4, im->w - 4, cy + 46, cy + 70, 16, 0x5a5f68, PANE_ALIGN_CENTRE);
+    pane_text(im, text, 4, im->w - 4, cy + 46, cy + 70, 16, 0x5a5f68, PANE_ALIGN_CENTRE);
+}
+
+static void draw_photos(pane_image *im)
+{
+    const char *n = photo_count();
+    if (n) {
+        copy_text(words, n);
+        vs_snprintf(line, sizeof line, words[0] == '1' && !words[1] ? "%s Photo" : "%s Photos", words);
+    }
+    draw_media(im, 1, n ? line : "No Photos");
 }
 
 static void draw_extras(pane_image *im)
@@ -307,8 +334,8 @@ static void render(int kind, uint32_t now)
 {
     uint32_t t0 = FW_USEC_NOW, us;
     switch (kind) {
-    case PV_PHOTOS: draw_empty(&img, 1); break;
-    case PV_VIDEOS: draw_empty(&img, 0); break;
+    case PV_PHOTOS: draw_photos(&img); break;
+    case PV_VIDEOS: draw_media(&img, 0, "No Videos"); break;
     case PV_EXTRAS: draw_extras(&img); break;
     case PV_SETTINGS: draw_settings(&img); break;
     case PV_SHUFFLE: draw_shuffle(&img); break;
