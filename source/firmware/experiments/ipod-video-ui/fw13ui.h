@@ -139,6 +139,9 @@ void  fw_apply_type(void *label, const void *type, void *gc, uint8_t *align); /*
 void  fw_gc_move(void *gc, int x, int baseline);              /* 0x211754: the pen */
 void  fw_gc_text(void *gc, const char *utf8, int width, int align); /* 0x21093c: align 0 left, 1 centre, 2 right */
 int   fw_gc_text_width(void *gc, const char *utf8, int width, int flag); /* 0x2115a4 */
+/* 0xe1d38: how many characters of utf8 (its first `chars`) fit `width` px in a gc's font, and (*used) their
+ * width; the plain text draw 0x210744 calls it with the gc's font (gc + 0x1c), gc + 0x20 and its byte + 0x28 */
+int   fw_text_fit(void *font, const char *utf8, int chars, void *state, int flags, int width, int *used, int zero);
 int   fw_gc_ascent(void *gc);                                 /* 0x2551ec */
 int   fw_gc_descent(void *gc);                                /* 0x255220 */
 void  fw_current_time(void *calendar);                        /* 0xd252c: +0 s, +1 min, +2 h, +3 day, +4 month, +6 year */

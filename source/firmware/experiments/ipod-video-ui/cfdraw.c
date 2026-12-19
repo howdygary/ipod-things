@@ -508,10 +508,11 @@ void cf_frame_draw(cf_frame *f, int y0, int y1)
     }
 }
 
-int cf_draw_quad(uint16_t *fb, int y0, int y1, const uint16_t *tex, int side, int columns, const cf_pose *p,
-                 int32_t lift, int *top_row, int *bottom_row)
+int cf_draw_quad(uint16_t *fb, int y0, int y1, const uint16_t *tex, int side, int reflect, int columns,
+                 const cf_pose *p, int32_t lift, int *top_row, int *bottom_row)
 {
     int32_t s, c, ez, a, left = 0x7fffffff, right = -0x7fffffff, e, j, j0, j1, fa, mirror = 0, shown_top = CF_H, shown_bot = 0;
+    int texels, rq;
     sincos_yaw(p->yaw, &s, &c);
     ez = CF_EYE * CF_ONE - p->z;
     a = (int32_t)(((int64_t)ez * c + (int64_t)p->x * s) >> 16);
@@ -521,6 +522,8 @@ int cf_draw_quad(uint16_t *fb, int y0, int y1, const uint16_t *tex, int side, in
     }
     if (a < CF_ONE / 4 || side <= 0)
         return 0;
+    texels = side + (mirror || reflect < 0 ? 0 : reflect);   /* the face's, then its reflection's */
+    rq = ((texels - side) << 16) / side;                     /* the reflection's height, of the face's (Q16) */
     for (e = -HALF; e <= HALF; e += 2 * HALF) {
         int32_t xe = p->x + e * c, de = ez - e * s, sx;
         if (de < CF_ONE)
@@ -567,7 +570,7 @@ int cf_draw_quad(uint16_t *fb, int y0, int y1, const uint16_t *tex, int side, in
         top = CF_HORIZON * CF_ONE - (CF_LIFT + HALF) * k - (int32_t)(((int64_t)lift * k) >> 16);
         vstep = (int32_t)(((int64_t)side << 32) / ((int64_t)CF_SIDE * k));      /* texels a row, Q16 */
         ys = (top + 32767) >> 16;
-        ye = (top + CF_SIDE * k + 32767) >> 16;
+        ye = (top + CF_SIDE * k + (int32_t)(((int64_t)CF_SIDE * k * rq) >> 16) + 32767) >> 16;
         if (ys < y0)
             ys = y0;
         if (ye > y1)
@@ -578,10 +581,12 @@ int cf_draw_quad(uint16_t *fb, int y0, int y1, const uint16_t *tex, int side, in
             shown_top = ys;
         if (ye > shown_bot)
             shown_bot = ye;
+        if (!fb)
+            continue;
         v = (int32_t)(((int64_t)((ys << 16) + 32768 - top) * vstep) >> 16);
         for (y = ys; y < ye; y++, v += vstep) {
             int32_t t = v >> 16;
-            fb[y * CF_W + j] = tex[u * columns + (t < side ? t : side - 1)];
+            fb[y * CF_W + j] = tex[u * columns + (t < texels ? t : texels - 1)];
         }
     }
     if (shown_top >= shown_bot)

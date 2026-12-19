@@ -4,9 +4,10 @@
  * It opens when Select is held in the Albums list (Apple's hold event, type 6, after 0.5 s; or a push 0.7 s
  * old) at the highlighted album, or from Music > Cover Flow (uientry.c calls cf_open_from_menu()) as soon as
  * the Albums list shows. The wheel moves through the albums, which are in order of artist, then album; Select
- * opens the middle album's songs in Apple's Albums list (the owner's fallback A, until the flip card); Menu
- * goes back to the Albums list (opened from Music > Cover Flow: to Music); Play is Apple's. A short push of
- * Select still opens the highlighted album.
+ * flips the middle cover over to its songs (coverflow_card.c), or, when the card cannot open, opens them in
+ * Apple's Albums list (the owner's fallback A); Menu goes back to the Albums list (opened from Music > Cover
+ * Flow: to Music); Play, while no song plays, plays the middle album (coverflow_card.c). A short push of Select
+ * still opens the highlighted album.
  *
  * Adapted from iPod5.5Firm patches/cover-flow/cover_flow.c 0.6.8 (TheFauxDreamer, GPL-2.0-or-later), as
  * GPL-3.0-only: the kept push of Select and its copy sent through Apple's dispatcher, the hold, the hooks of
@@ -101,6 +102,18 @@ WEAK void cf_card_draw(uint16_t *fb, int y0, int y1)
 
 WEAK void cf_card_closed(void)
 {
+}
+
+WEAK int cf_card_list_event(int *list, int *ev, int *ret)
+{
+    (void)list, (void)ev, (void)ret;
+    return 0;
+}
+
+WEAK int cf_card_ui_event(void *ui, int *ev, int *ret)
+{
+    (void)ui, (void)ev, (void)ret;
+    return 0;
 }
 
 /* ---------- helpers ---------- */
@@ -265,7 +278,10 @@ static const uint16_t *texture(int album, int load)
 
 const uint16_t *cf_texture(int album)
 {
+    const uiart_album *al = uiart_album_at((unsigned)album);
     int s = cf.active ? cached(album) : -1;
+    if (cf.active && al && al->art_offset == UIART_NONE)
+        return cf.note;
     return s >= 0 ? cf.tex + s * CF_TEX * CF_COL : 0;
 }
 
@@ -400,6 +416,18 @@ static void render(int loads, int full, const cf_card_state *card)
     cf_frame *f = cf.frame;
     int first, last, a, k, y0, y1, loaded, caption = 0, centre = cf.motion.centre;
     static const cf_text none;
+    if (card->only && !full) {            /* the card alone changed: its rows over the covers as they are */
+        y0 = card->y0 < CF_TOP ? CF_TOP : card->y0;
+        y1 = card->y1 > CF_H ? CF_H : card->y1;
+        if (cf.title_dirty)
+            paint_title();
+        cf_card_draw(cf.fb, y0, y1);
+        send_screen(cf.title_dirty ? 0 : y0, y1);
+        cf.title_dirty = 0;
+        cf.frames++;
+        probe(CF_PROBE_FRAME, USEC - t0, (uint32_t)(y0 << 16 | y1), (uint32_t)(centre << 16));
+        return;
+    }
     cf.loads_left = loads;
     cf.missing = 0;
     cf_band(&cf.motion, &first, &last);
@@ -473,7 +501,7 @@ static void render(int loads, int full, const cf_card_state *card)
 static void tick(void)
 {
     uint32_t now = USEC;
-    cf_card_state card = { 0, 0, 0, 0, 0 };
+    cf_card_state card = { 0, 0, 0, 0, 0, 0 };
     int moved = cf_update(&cf.motion, now);
     cf_card_frame(now, &card);
     if (!moved && !cf.missing && !cf.title_dirty && !card.busy && card.y0 >= card.y1 &&
@@ -483,6 +511,9 @@ static void tick(void)
             arm();
         return;
     }
+    /* the card's rows alone while the covers rest, loaded, under the caption as shown */
+    card.only = card.only && card.y0 < card.y1 && !moved && !cf.missing && cf.motion.ease >= CF_ONE &&
+                card.hide_caption == cf.caption_hidden && (card.hide_caption || cf.caption == cf.motion.centre);
     arm();
     render(1, 0, &card);
     cf.animating = 1;
@@ -534,7 +565,7 @@ COLD static int open_flow(int *list, int album, int from_menu)
 {
     char *server = fw_display_server(), *layer, *surface;
     uint32_t t0 = USEC, heap0 = heap_free();
-    cf_card_state card = { 0, 0, 0, 0, 0 };
+    cf_card_state card = { 0, 0, 0, 0, 0, 0 };
     int n, s;
     if ((unsigned)FW_LAYER_INDEX >= FW_LAYER_COUNT)
         return 0;
@@ -639,6 +670,16 @@ uint16_t *cf_framebuffer(void)
 uint32_t cf_now(void)
 {
     return USEC;
+}
+
+cf_pose cf_pose_now(int album)
+{
+    return cf_pose_of(&cf.motion, album);
+}
+
+int *cf_row_label(void)
+{
+    return cf.active ? row_label() : 0;
 }
 
 void cf_close(int send)
@@ -767,10 +808,13 @@ static int active_event(int *ev, int *ret)
 /* The browse lists' event method (0x6772c0): the focused list gets each push and the wheel first. */
 int cf_try_list_event(int *list, int *ev, void *a3, int a4, int *ret)
 {
-    int type = ev[1];
+    int type = ev[1], card;
     (void)a3, (void)a4;
     if (sending)
         return 0;
+    card = cf_card_list_event(list, ev, ret);
+    if (card)
+        return card > 0;
     if (cf.active)
         return list == cf.list ? active_event(ev, ret) : 0;
     *ret = 1;
@@ -821,8 +865,11 @@ int cf_try_list_event(int *list, int *ev, void *a3, int a4, int *ret)
  * release alone. Apple acts on Menu at its hold or release here. */
 int cf_try_ui_event(void *ui, int *ev, int *ret)
 {
-    int type = ev[1], key;
+    int type = ev[1], key, card;
     ui_object = ui;
+    card = cf_card_ui_event(ui, ev, ret);
+    if (card)
+        return card > 0;
     *ret = 1;
     if (type < FW_EV_KEY_DOWN || type > FW_EV_KEY_UP)
         return 0;

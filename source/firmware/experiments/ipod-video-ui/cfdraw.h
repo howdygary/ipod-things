@@ -113,11 +113,13 @@ void cf_frame_draw(cf_frame *f, int y0, int y1);       /* rows [y0, y1) of the f
 
 /* One square posed at p, CF_SIDE units wide as a cover, at any yaw (past a quarter turn its back shows:
  * tex is then the back's, drawn the right way round, as the card on a cover's back), its middle `lift` units
- * (Q16) above where the covers' are, drawn straight into the framebuffer's rows [y0, y1) over what is there,
- * without a reflection: for the flip card (coverflow_card.c). tex: side x side texels, a column after another
- * `columns` apart. Returns 1 and the rows it drew in (*top, *bottom), or 0 if it showed nowhere. */
-int cf_draw_quad(uint16_t *fb, int y0, int y1, const uint16_t *tex, int side, int columns, const cf_pose *p,
-                 int32_t lift, int *top, int *bottom);
+ * (Q16) above where the covers' are, drawn straight into the framebuffer's rows [y0, y1) over what is there:
+ * for the flip card (coverflow_card.c). tex: side x side texels, a column after another `columns` apart;
+ * reflect: texels after each column's `side` drawn under the face as a cover's reflection (a cover's
+ * CF_TEX / 2; 0 none; none on a back). fb 0: nothing drawn, the rows only. Returns 1 and the rows it drew in
+ * (*top, *bottom), or 0 if it showed nowhere. */
+int cf_draw_quad(uint16_t *fb, int y0, int y1, const uint16_t *tex, int side, int reflect, int columns,
+                 const cf_pose *p, int32_t lift, int *top, int *bottom);
 
 /* Textures: CF_TEX columns of CF_COL texels (texel (u, v) at u * CF_COL + v): the cover's CF_TEX rows, then
  * its reflection's CF_TEX / 2: the cover's lower half upside down, faded toward white from half at its foot

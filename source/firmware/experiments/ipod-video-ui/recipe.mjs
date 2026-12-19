@@ -48,6 +48,9 @@ export const fw13ui = Object.freeze({
     // capacity and free space in KB (0xa0308 and 0xa0328 call them for About)
     fw_gc_move: 0x211754, fw_gc_text: 0x21093c, fw_gc_ascent: 0x2551ec, fw_gc_descent: 0x255220,
     fw_gc_text_width: 0x2115a4, fw_volume_kb: 0x0daf64, fw_volume_free_kb: 0x0d3ee0,
+    // the flip card's text widths: the characters of a text that fit a width, and their width (this
+    // experiment's disassembly of the plain text draw 0x210744, which aligns and cuts its text with it)
+    fw_text_fit: 0x0e1d38,
     // memory: the general allocator (not fw_malloc's context heap)
     ui_alloc: 0x25a974, ui_free: 0x25a8e4, ui_free_mode2: 0x25a8f4, fw_memset0: 0x07ccd0, fw_strcpy: 0x07cd6c,
     // the music library, the play list, settings
@@ -90,7 +93,7 @@ export const uiSites = Object.freeze([
  *  out (the build report lists what it compiled). */
 export const modules = Object.freeze({
     common: [['uihooks.c', '-Oz'], ['uiweak.c', '-Oz'], ['uiart.c', '-O2'], ['uientry.c', '-Oz']],
-    coverflow: [['coverflow.c', '-O2'], ['cfdraw.c', '-O2'], ['coverflow_card.c', '-O2']],
+    coverflow: [['coverflow.c', '-O2'], ['cfdraw.c', '-O2'], ['cfcard.c', '-O2'], ['coverflow_card.c', '-O2']],
     split: [['splitpane.c', '-Oz'], ['panedraw.c', '-O2'], ['pane_music.c', '-O2'], ['titlebar.c', '-O2']],
 });
 

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Cover Flow on the host: cfdraw.test.c (frames of synthetic covers at rest, on the way, at both ends of the
 // list, with an album without art; nothing drawn outside the frame or over Apple's title bar, the middle
-// cover texel for texel, mirror symmetry, the nearest cover in front against a ray cast, the ease, blends)
-// and uiart.test.c (the album table and its order, GaryOS's and iTunes's ArtworkDBs, cover reads), built
-// with the host's clang (Apple's on macOS). COVERFLOW_PNG=DIR keeps cfdraw's frames there as PNGs.
+// cover texel for texel, mirror symmetry, the nearest cover in front against a ray cast, the ease, blends),
+// uiart.test.c (the album table and its order, GaryOS's and iTunes's ArtworkDBs, cover reads) and
+// cfcard.test.c (the flip card: the turn's key frames, the songs' order and scroll, lengths, the card's
+// pictures), built with the host's clang (Apple's on macOS). COVERFLOW_PNG=DIR keeps cfdraw's frames there
+// as PNGs.
 //   node --test coverflow.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -78,4 +80,21 @@ test("the albums and their covers: order, lookups, GaryOS's and iTunes's Artwork
     const r = run(exe('uiart-test'), []);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /uiart: all tests passed/);
+});
+
+test("the flip card: the turn's key frames, the songs' order and scroll, lengths, the card's pictures (cfcard.test.c)", { skip: noClang }, () => {
+    build('cfcard-test', ['cfdraw.c', 'cfcard.c', 'cfcard.test.c']);
+    const frames = path.join(work, 'card-frames');
+    fs.mkdirSync(frames);
+    const r = run(exe('cfcard-test'), [frames]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /cfcard: all tests passed/);
+    const names = fs.readdirSync(frames).filter(name => name.endsWith('.ppm')).sort();
+    assert.equal(names.filter(name => /^turn-\d-[a-z-]+\.ppm$/.test(name)).length, 5);
+    if (process.env.COVERFLOW_PNG) {
+        fs.mkdirSync(process.env.COVERFLOW_PNG, { recursive: true });
+        for (const name of names)
+            fs.writeFileSync(path.join(process.env.COVERFLOW_PNG, name.replace(/\.ppm$/, '.png')),
+                ppmToPng(fs.readFileSync(path.join(frames, name))));
+    }
 });
