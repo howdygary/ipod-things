@@ -227,3 +227,7 @@ iPod (Finder's brings back the Mac format) and may fail with a flash adapter.
 - **The upgrade build's new parts** (album art, the sync report and its notice, playlists) are
   tested on the host and in the emulator only. `copy-music.mjs`'s Apple Lossless files sync and
   list in the emulator, which cannot decode AAC or Apple Lossless, so their playback is untested.
+- **The split main menu and Cover Flow** (`--ui all`,
+  [`../ipod-video-ui/README.md`](../ipod-video-ui/README.md#hardware)) are tested in the emulator
+  only: their speed, music playing alongside them and the half-width title bar are unproven on an
+  iPod. Settings > Split Menu Off brings back Apple's main menu without reinstalling.

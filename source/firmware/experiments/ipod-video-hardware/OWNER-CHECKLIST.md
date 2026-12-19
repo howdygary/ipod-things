@@ -16,7 +16,8 @@ copy of the backup, and about 15 minutes per part.
 [`MACOS.md`](MACOS.md) has those steps, the results, how to add music and how to undo it. This
 checklist is the Windows way to do the same. A newer build (album art, a sync report, playlists)
 goes over an installed one in place: [`MACOS.md`](MACOS.md) section 8 (on Windows, the same tools
-with `--disk N` in place of `--device`).
+with `--disk N` in place of `--device`), also with the iPod classic's split main menu and Cover Flow
+([`../ipod-video-ui/README.md`](../ipod-video-ui/README.md)).
 
 ## Part 1
 

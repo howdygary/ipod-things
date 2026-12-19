@@ -283,6 +283,13 @@ that head boots with About `1.3 GaryOS`, album art, the sync report and notice, 
 the sync README). Undo the upgrade with its plan and `--restore`; to go back to Apple's 1.3 after
 that, section 7.
 
+The iPod classic's split main menu and Cover Flow
+([`../ipod-video-ui/README.md`](../ipod-video-ui/README.md)) are the same build with `--ui all`
+added to the build command, from branch `howdygary-garyos-split-menu-coverflow`: `b63cfa33…`
+(7,804,928 bytes; put its full hash from the build's `report.json` in `new`). Rehearsed the same
+way, not yet done on the iPod: one in-place stage of 488 sectors, and `--restore` puts `82bcfc6a…`
+back byte for byte.
+
 ## Private files
 
 `~/ipod-backup` holds `ipod-head-apm.img` (the Mac-format start), `ipod-head-mbr.img` and
