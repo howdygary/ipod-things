@@ -220,8 +220,16 @@ classifier `0xdc8b0` and source factory `0x1287c8`. No code cave or fixed playba
 There are 616,976 bytes left below `0x7f8000`, before linking optional UI modules.
 `report.json` records sites, dependency hashes, feature gate and diagnostics; `vsync.map`
 records the complete link. The source object needs 70,344 bytes per open context from
-`fw_malloc`, which selects the calling context's C heap. It is not the UI's direct general
-heap allocation API; whether their backing arenas coincide is unproven.
+`fw_malloc`. That is Apple's general heap, the one the UI's `ui_alloc` uses (`*0x1081da00`):
+`fw_malloc` hands the request to `0x25aa00`, which does not use the context's heap pointer. In the
+combined build each open context took exactly 70,348 bytes from that heap's free count in the
+emulator; two are open while a FLAC plays
+([the combined build's memory map](../ipod-video-sync/COMBINED.md#memory-map)).
+
+Since photos joined every GaryOS build, `--flac` alone builds `f29408b5…` (photos included), and
+the release configuration for the hardware test is `--ui all --flac`
+([`COMBINED.md`](../ipod-video-sync/COMBINED.md)). Every FLAC object in those builds is byte for
+byte the one above.
 
 The final candidate was rehearsed on a regular sparse lab image made from the installed
 `82bcfc6a...` head snapshot, using the
@@ -242,7 +250,12 @@ combined GaryOS and run `drop-flac`/`drop-wav`: each starts with only `/Music/Co
 or `.wav`, no database. GaryOS must seed and sync it, open it through Music > Songs and
 deliver the complete reference PCM through the native path. No host-generated database or
 intermediate WAV is present in the FLAC drop case. `VFLAC_MENU_CASES=drop-flac,drop-wav`
-selects just these cases for focused diagnosis.
+selects just these cases for focused diagnosis. `VFLAC_GARYOS_UI=all` builds the drop cases'
+GaryOS with `--ui all --flac`, the release configuration. Cover Flow is then the Music menu's first
+row, so the wheel goes one more row down to Songs. In this emulator a song can stay at 0:00 when
+Select lands at some moments: the player's open waits on Apple's source-list lock (`0x17b44c`).
+Stock 1.3 does the same at 8 of 13 moments tried, for WAV as for FLAC, so run such a case again
+before suspecting the bridge.
 
 ```sh
 VFLAC_APPLE_OSOS=/private/package-13.osos.bin \

@@ -77,8 +77,10 @@ test('optional real Music menus: direct FLAC, WAV fallback and native error path
             '--output', out('base.img')]);
         let combined;
         if (env.VFLAC_GARYOS_MENU === '1') {
+            // VFLAC_GARYOS_UI (optional, e.g. all): the drop cases' GaryOS is built with --ui VALUE --flac
             run(process.execPath, [path.resolve(sync, 'build.mjs'), '--input', env.VFLAC_APPLE_OSOS,
-                '--output-dir', out('garyos'), '--flac'],
+                '--output-dir', out('garyos'), ...(env.VFLAC_GARYOS_UI ? ['--ui', env.VFLAC_GARYOS_UI] : []),
+                '--flac'],
             {env: {...env, PATH: `${env.VFLAC_TOOLCHAIN}${path.delimiter}${env.PATH}`}});
             combined = JSON.parse(fs.readFileSync(out('garyos/report.json')));
             run(process.execPath, [path.resolve(here, '../ipod-video-marker/virtual-disk.mjs'),
@@ -90,6 +92,9 @@ test('optional real Music menus: direct FLAC, WAV fallback and native error path
             '@12s:touch,+100ms:rotate=+16,+300ms:release,' +
             '@14s:touch,+100ms:press=select,+200ms:release,' +
             '@17s:touch,+100ms:press=select,+200ms:release';
+        // With Cover Flow built, the Music menu's first row is Cover Flow: one row more down to Songs.
+        const dropWheel = combined?.ui?.features?.includes('coverflow') ?
+            wheel.replace('@14s:', '@13s:touch,+100ms:rotate=+8,+300ms:release,@14s:') : wheel;
         const available = ['flac', 'wav', 'damaged', 'unsupported',
             ...(combined ? ['drop-flac', 'drop-wav'] : [])];
         const modes = env.VFLAC_MENU_CASES ? env.VFLAC_MENU_CASES.split(',') : available;
@@ -116,7 +121,7 @@ test('optional real Music menus: direct FLAC, WAV fallback and native error path
                 report.symbols.flac_source_diagnostics;
             const log = run(env.VFLAC_FIFO_TRACE, ['3000000000', '--osos-from-disk',
                 `--disk=${disk}`, '--disk-writable', '--boot-osos', `--flash=${env.VFLAC_MENU_NOR}`,
-                '--sysinfo=0x02000000', '--bcm', '--pmu', '--until=28s', `--wheel=${wheel}`,
+                '--sysinfo=0x02000000', '--bcm', '--pmu', '--until=28s', `--wheel=${drop ? dropWheel : wheel}`,
                 '--rtc=2026-12-18T12:00:00', '--battery=100', `--audio-wav=${out(`${mode}.wav`)}`,
                 `--dump-words=0x${address.toString(16)}:48`,
                 ...(drop ? [`--dump-words=${combined.symbols.vs_diag}:320`] : [])],
