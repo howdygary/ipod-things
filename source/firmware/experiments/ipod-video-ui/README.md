@@ -71,9 +71,9 @@ six or the native FLAC build's two (`0x1287c8`, `0xdc8b0`).
 
 | Word | Apple's | Now | Used by |
 |---|---|---|---|
-| `0x6772c0` | `0x23b704`, the browse lists' event method | `ui_hook_list_event` | Cover Flow |
-| `0x6701f0` | `0x1d81cc`, the UI event handler | `ui_hook_ui_event` | Cover Flow |
-| `0x17ef8c` | `0x17ef98`, the display's damage callback | `ui_hook_damage` | Cover Flow, title bar |
+| `0x6772c0` | `0x23b704`, the browse lists' event method | `ui_hook_list_event` | Cover Flow, 2048 |
+| `0x6701f0` | `0x1d81cc`, the UI event handler | `ui_hook_ui_event` | Cover Flow, 2048 |
+| `0x17ef8c` | `0x17ef98`, the display's damage callback | `ui_hook_damage` | Cover Flow, title bar, 2048 |
 | `0x17ef94` | `0xc3004`, the screen's end-of-drawing callback | `ui_hook_flush` | title bar |
 | `0x6776f8` | `0x23ca4c`, the menu lists' activate method | `ui_hook_menu_activate` | Music > Cover Flow |
 | `0x21f254` | `push {r3–r7, lr}`, the general lookup | `b ui_hook_lookup` | labels, the pane |
@@ -86,7 +86,9 @@ six or the native FLAC build's two (`0x1287c8`, `0xdc8b0`).
 | `0x33324c` | Menu 24598's entry (`0x176f3c`, 724) | Settings with Split Menu | Split Menu |
 
 `--ui split` changes the words of the main menu and Split Menu, `--ui coverflow` those of Cover Flow and its
-Music row; `--ui all` both.
+Music row, `--ui games` those of 2048 in Extras > Games ([`../ipod-video-games`](../ipod-video-games/README.md));
+`--ui all` all three. The hooks ask 2048 only in builds with it (`-DUI_FEATURE_GAMES`), so the builds without
+it are byte for byte those without its folder.
 
 ### The main menu
 
@@ -149,7 +151,8 @@ Music row; `--ui all` both.
 
 Code and fixed data go into GaryOS's payload after the sync's, at `0x736800` and below `0x7F8000`. The sync
 alone takes 162,608 bytes there (with `.bss`); `--ui split` adds 39,776, `--ui coverflow` 45,616 and
-`--ui all` 77,744 (7,424 of them `.bss`), leaving 552,224 bytes below `0x7F8000`. The deepest stack frame is
+`--ui split,coverflow` 77,744 (7,424 of them `.bss`), leaving 552,224 bytes below `0x7F8000` (2048's own:
+[`../ipod-video-games`](../ipod-video-games/README.md#memory-and-payload)). The deepest stack frame is
 608 bytes. Everything larger comes from Apple's general heap (`0x25a974`), only while it is on screen, and fails
 soft (a placeholder, a still picture, Apple's main menu, Apple's songs instead of the card) when Apple's heap is
 short. In the emulator, with 2.6–2.9 MB free at the menus:
@@ -170,15 +173,17 @@ clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unknown-warning-option \
 node $exp/ipod-video-sync/build.mjs --input package-13.osos.bin --output-dir OUT --ui all
 ```
 
-`--ui` takes `none` (the default), `all`, `split` or `coverflow`. The report lists the UI's sites, each object's
-size and the deepest stack frames. The node tests check the recipe, the View and Menu edits and the build, and
+`--ui` takes `none` (the default), `all`, or a comma-separated list of `split`, `coverflow` and `games`. The
+report lists the UI's sites, each object's size and the deepest stack frames. The node tests check the
+recipe, the View and Menu edits and the build, and
 build and run the C host tests with the host's `clang` (Apple's on macOS): `cfdraw.test.c` (Cover Flow's
 frames), `uiart.test.c` (the album table and covers), `cfcard.test.c` (the card and its turn) and
 `pane_music.test.c` (the slideshow against stand-ins for Apple's clock, heap, drive and backlight);
 `panedraw.test.c` (the pane's pixel work) runs on its own. Tests use synthetic data only.
 
-Builds from this folder with LLVM-MinGW 20261020: `--ui all` `b63cfa33…` (7,804,928 bytes), `--ui split`
-`c988ffd3…`, `--ui coverflow` `4b2b2a4f…`; `--ui none` `11cbde3f…`.
+Builds from this folder with LLVM-MinGW 20261020: `--ui split,coverflow` `b63cfa33…` (7,804,928 bytes),
+`--ui split` `c988ffd3…`, `--ui coverflow` `4b2b2a4f…`; `--ui none` `11cbde3f…`; `--ui all`, with 2048,
+`4ba15a64…`.
 
 ## Emulator results
 
@@ -218,8 +223,9 @@ song can freeze its screen with or without this UI.
 
 ## Hardware
 
-**Ready for a test; not tested.** From the build installed on the owner's iPod (`82bcfc6a…`), `--ui all`
-(`b63cfa33…`) is one in-place stage of 488 sectors, with the sync's 6 words and the UI's 14 among them. It was
+**Ready for a test; not tested.** From the build installed on the owner's iPod (`82bcfc6a…`),
+`--ui split,coverflow` (`b63cfa33…`) is one in-place stage of 488 sectors, with the sync's 6 words and the
+UI's 14 among them. It was
 rehearsed on a full-size copy of the owner's disk start after the install: the written start is the plan's, and
 `--restore` puts the installed build back byte for byte ([`MACOS.md`](../ipod-video-hardware/MACOS.md) section
 8). Settings > Split Menu Off gives Apple's main menu without reinstalling.

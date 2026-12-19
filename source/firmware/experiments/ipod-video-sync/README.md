@@ -15,8 +15,9 @@ played. This folder now builds GaryOS with album art, a [sync report](#sync-repo
 running build in place ([upgrading](../ipod-video-hardware/MACOS.md#8-upgrading-an-installed-build)).
 [`copy-music.mjs`](#copying-a-library-copy-musicmjs) copies a library into `Music` as files the
 iPod plays, FLAC converted to Apple Lossless. With `--ui all` the build adds the iPod classic's
-split main menu and Cover Flow ([`../ipod-video-ui/README.md`](../ipod-video-ui/README.md)), also
-tested in the emulator only.
+split main menu and Cover Flow ([`../ipod-video-ui/README.md`](../ipod-video-ui/README.md)), and
+2048 ([`../ipod-video-games/README.md`](../ipod-video-games/README.md)), also tested in the emulator
+only.
 Install a build on any device only with the backup, plan approval and recovery steps in
 [`../ipod-video-hardware/HANDOFF.md`](../ipod-video-hardware/HANDOFF.md). Apple's firmware bytes are
 never in this repository; the recipe patches a firmware image you supply, into a folder outside the
@@ -434,7 +435,7 @@ C:\Private\vsync-util-test.exe
 
 # The patched OSOS, from your own package-13 OSOS (see the marker experiment for extracting it)
 node "$exp\build.mjs" --input C:\Private\package-13.osos.bin --output-dir C:\Private\vsync-build
-# The same with the split main menu and Cover Flow (..\ipod-video-ui\README.md)
+# The same with the split main menu, Cover Flow and 2048 (..\ipod-video-ui, ..\ipod-video-games)
 node "$exp\build.mjs" --input C:\Private\package-13.osos.bin --output-dir C:\Private\vsync-build-ui --ui all
 
 # Host reference: sync a folder laid out like the iPod's drive (libsync, or the streaming update)
