@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // GaryOS's 2048 on the host: the rules, screens and save record of g2048.c (host/g2048_test.c), the save
-// files make-save.mjs writes for emulator tests, the tiles and the pinned Rockbox files. Needs a host clang
-// (on macOS Apple's, not LLVM-MinGW's).
+// files make-save.mjs writes for emulator tests, the tiles, the pinned Rockbox files, and the UI's shared
+// hooks, which ask the games only in builds with them. Needs a host clang (on macOS Apple's, not
+// LLVM-MinGW's).
 //   node --test games.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -11,6 +12,7 @@ import * as path from 'node:path';
 import { after, before, test } from 'node:test';
 import { checkPinned, folder, pinned, tilesSource, TILE, TILES } from './recipe.mjs';
 import { saveRecord } from './make-save.mjs';
+import { uiDefines } from '../ipod-video-ui/recipe.mjs';
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'g2048-test-'));
 const exe = path.join(work, process.platform === 'win32' ? 'g2048_test.exe' : 'g2048_test');
@@ -78,4 +80,18 @@ test('the pinned Rockbox files are refused when they change', () => {
     fs.cpSync(pinned, copy, { recursive: true });
     fs.writeFileSync(path.join(copy, 'extra.c'), '');
     assert.throws(() => checkPinned(copy), /C files SHA256SUMS does not list/);
+});
+
+test("the UI's shared hooks ask the games only in builds with them", () => {
+    const ui = path.join(folder, '..', 'ipod-video-ui');
+    const called = featureList => {
+        // LLVM IR: the hooks' ARM assembly is not assembled on the host, and only functions used are declared
+        const r = run('clang', ['-std=gnu11', '-Oz', '-S', '-emit-llvm', ...uiDefines(featureList), '-I', ui,
+            path.join(ui, 'uihooks.c'), '-o', '-']);
+        assert.equal(r.status, 0, r.stderr);
+        return [...new Set(r.stdout.match(/@games_\w+/g))].sort();
+    };
+    assert.deepEqual(called(['split', 'coverflow']), []);
+    assert.deepEqual(called(['games']), ['@games_after_lookup', '@games_busy', '@games_try_damage',
+        '@games_try_list_event', '@games_try_row', '@games_try_ui_event']);
 });

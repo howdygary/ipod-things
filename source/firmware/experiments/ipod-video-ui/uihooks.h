@@ -48,7 +48,8 @@ int pane_music_draw(struct pane_image *im, uint32_t now_us, int start);
 void pane_music_release(void);
 
 /* ---- GaryOS games: rows at the end of Extras > Games and the game they open (../ipod-video-games) ----
- * Asked first: each returns at once unless a game shows or the call is about the Games screen. */
+ * Called only in builds with games (UI_FEATURE_GAMES), which define them all; asked first, each returns at
+ * once unless a game shows or the call is about the Games screen. */
 int games_try_list_event(int *list, int *ev, void *a3, int a4, int *ret);
 int games_try_ui_event(void *ui, int *ev, int *ret);
 int games_try_damage(void *unused, fw_rect *r, int zero, int *ret);

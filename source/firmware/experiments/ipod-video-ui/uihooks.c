@@ -23,10 +23,16 @@ void *ui_hook_lookup(void *start, unsigned type, int id)
     return ui_lookup_original(start, type, id);
 }
 
+/* GaryOS's games (../ipod-video-games) are asked first in the three chains they share, and only in builds
+ * with them (-DUI_FEATURE_GAMES, recipe.mjs): the other builds stay byte for byte as they were. */
 int ui_hook_list_event(int *list, int *ev, void *a3, int a4)
 {
     int ret;
-    if (games_try_list_event(list, ev, a3, a4, &ret) || cf_try_list_event(list, ev, a3, a4, &ret))
+#ifdef UI_FEATURE_GAMES
+    if (games_try_list_event(list, ev, a3, a4, &ret))
+        return ret;
+#endif
+    if (cf_try_list_event(list, ev, a3, a4, &ret))
         return ret;
     return fw_list_event(list, ev, a3, a4);
 }
@@ -34,7 +40,11 @@ int ui_hook_list_event(int *list, int *ev, void *a3, int a4)
 int ui_hook_ui_event(void *ui, int *ev)
 {
     int ret;
-    if (games_try_ui_event(ui, ev, &ret) || cf_try_ui_event(ui, ev, &ret))
+#ifdef UI_FEATURE_GAMES
+    if (games_try_ui_event(ui, ev, &ret))
+        return ret;
+#endif
+    if (cf_try_ui_event(ui, ev, &ret))
         return ret;
     return fw_ui_event(ui, ev);
 }
@@ -42,8 +52,12 @@ int ui_hook_ui_event(void *ui, int *ev)
 int ui_hook_damage(void *unused, fw_rect *r, int zero)
 {
     int ret;
-    if (games_try_damage(unused, r, zero, &ret) || cf_try_damage(unused, r, zero, &ret)
-        || title_try_damage(unused, r, zero, &ret) || split_try_damage(unused, r, zero, &ret))
+#ifdef UI_FEATURE_GAMES
+    if (games_try_damage(unused, r, zero, &ret))
+        return ret;
+#endif
+    if (cf_try_damage(unused, r, zero, &ret) || title_try_damage(unused, r, zero, &ret)
+        || split_try_damage(unused, r, zero, &ret))
         return ret;
     return fw_display_damage(unused, r, zero);
 }
@@ -100,6 +114,7 @@ int ui_hook_settings_set(void *self, unsigned op, unsigned key, void *value)
     return fw_settings_set(self, op, key, value);
 }
 
+#ifdef UI_FEATURE_GAMES
 /* The Games screen's provider (vtable words 0x666544 and 0x66655c): GaryOS's games add rows. */
 int ui_hook_games_lookup(void *provider, unsigned tag, unsigned id, void *out)
 {
@@ -123,3 +138,4 @@ int ui_hook_games_row(void *provider, void *a1, unsigned element, int row, const
         return ret;
     return fw_games_row(provider, a1, element, row, out);
 }
+#endif

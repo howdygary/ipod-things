@@ -109,10 +109,10 @@ export const modules = Object.freeze({
 });
 
 /**
- * What the build adds for `featureList` (from parseFeatures): sources to compile, firmware symbols, guarded
- * sites (words, the lookup's b, resource table entries) and sections to keep. `input` is the checked OSOS:
- * layout.mjs copies Apple's stock View and Menu records out of it into generated C, written only to the
- * build's output folder.
+ * What the build adds for `featureList` (from parseFeatures): sources to compile and their -D flags, firmware
+ * symbols, guarded sites (words, the lookup's b, resource table entries) and sections to keep. `input` is the
+ * checked OSOS: layout.mjs copies Apple's stock View and Menu records out of it into generated C, written only
+ * to the build's output folder.
  */
 export function uiModule({ featureList, input }) {
     if (!featureList.length) return null;
@@ -128,12 +128,19 @@ export function uiModule({ featureList, input }) {
     return {
         features: featureList,
         sources,
+        defines: uiDefines(featureList),
         includes: [folder],
         symbols: fw13ui,
         sites: [...sites, ...layout.sites, ...menus.sites],
         generated: [...(generated ? [{ name: 'ui_layout.c', text: generated }] : []), ...games],
         keep: ['.rodata.ui_layout*', '.data.ui_layout*'],
     };
+}
+
+/** -D flags for the UI's sources: UI_FEATURE_<NAME> for each feature built, for code a shared file keeps for
+ *  one feature (the games' calls in uihooks.c), so that the builds without that feature do not change. */
+export function uiDefines(featureList) {
+    return featureList.map(name => `-DUI_FEATURE_${name.toUpperCase()}`);
 }
 
 /** The firmware sources of the build's features for its report, relative to the experiments folder: this

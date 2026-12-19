@@ -5,8 +5,9 @@ and the game fills the screen; Quit goes back to the Games list. Music keeps pla
 compiled into the GaryOS payload: no eApp, no files on the drive besides its save.
 
 **Status: emulator only.** Built with `--ui games`: `dd081d10…` (7,823,360 bytes, LLVM-MinGW
-20261020); `--ui all` includes it; without `--ui`, GaryOS is `11cbde3f…` as before. Nothing here
-has run on an iPod yet (see [Not proven on hardware](#not-proven-on-hardware)).
+20261020); `--ui all` includes it (`4ba15a64…`, with the split menu and Cover Flow); without `--ui`,
+GaryOS is `11cbde3f…` as before, and builds without `games` are byte for byte those without this
+folder. Nothing here has run on an iPod yet (see [Not proven on hardware](#not-proven-on-hardware)).
 
 ## Playing
 
@@ -60,7 +61,9 @@ The list and the script's bytecode do not change.
 All six go through the UI dispatcher (`../ipod-video-ui/uihooks.c`), which owns every hooked word of
 GaryOS's UI features; `games.c` is asked first in the shared chains and returns at once unless 2048
 shows or the call is about the Games screen. The three shared words are the ones Cover Flow and the
-split menu use, changed once whichever features are built.
+split menu use, changed once whichever features are built. The dispatcher asks the games only in
+builds with them (`-DUI_FEATURE_GAMES`, from `recipe.mjs`), so `--ui split`, `--ui coverflow` and
+`--ui split,coverflow` build the same bytes as without this folder.
 
 **Keys.** The UI handler gets each key before the focused list, and alone gets its repeat, hold and
 release. While 2048 shows, the hook takes every key event there, so the firmware never counts the
@@ -153,15 +156,15 @@ the private lab, never in the repository.
 | a save with 1024 1024, Previous | You win! with the score; Keep Going; the board plays on |
 | a 30 s song playing; 2048 opened, two moves, Paused, Quit | at 65.9 s Now Playing shows the same song and time (2 of 10, 0:17) as a run without 2048 |
 | a song playing, 2048 showing, 19 s without input | 2048 stayed (before the `0x4fd670` wrapper, Now Playing opened 10.2 s after the last key and closed it) |
-| `--ui all` | Extras > Games from the split main menu; 2048 plays and quits and the split menu draws again; Brick launches and Menu leaves it; Menu in Paused resumes |
+| `--ui all` | Extras > Games from the split main menu; 2048 plays, pauses and quits; after it the split menu's previews and Cover Flow (open, the wheel, Menu) work; Brick launches and Menu leaves it; Menu in Paused resumes |
 | Play/Pause on the 2048 row, then the Hold switch on with 2048 showing | nothing happens on the row; with Hold on, no button reaches 2048, and after Hold off they do |
 | Select held 1.5 s to open, Next held, Select held on Quit | one open, one move, one close; the list stays as it was; the firmware's count of keys down is 0 after |
 | the owner's installed head (`82bcfc6a`) upgraded in place by `make-plan.mjs` to `dd081d10…` | one stage of 519 sectors (265,728 bytes), the partition table unchanged; `write-sectors.mjs --file` on a full-size sparse copy of the head wrote and read back the 519 sectors, and `--restore` put the dump back |
 | that planned head on a 4 GiB lab drive with no `GaryOS` folder | About shows `1.3 GaryOS`; 2048 plays, saves (making the folder and the file) and quits |
 
-All rows were run on `dd081d10…` (`--ui all` on `4ff48ce0…`), except the Hold switch row and Brick
-and Menu in Paused under `--ui all`, run on `bdb3a288…`: the same game before its rebase onto the UI
-branch's split menu and Cover Flow.
+All rows were run on `dd081d10…` (`--ui all` on `4ba15a64…`, with the UI's final split menu and
+Cover Flow), except the Hold switch row and Brick and Menu in Paused under `--ui all`, run on
+`bdb3a288…`: the same game before its rebase onto the UI branch's split menu and Cover Flow.
 
 Timing, from the build's `games_diag` counters (`--dump-words=ADDR:0x60`, the address in the build's
 symbols): a board frame draws in 5.7–6.1 ms and a dialog frame in 12.7–13.1 ms (the dimmed board); the
